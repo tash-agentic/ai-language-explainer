@@ -1,6 +1,6 @@
 # Architectural Decisions & Rejected Approaches (ADR Log)
 
-Append-only record of settled decisions and rejected approaches for `tashhhhhh/ai-language-explainer`.
+Append-only record of settled decisions and rejected approaches for `tash-agentic/ai-language-explainer`.
 
 ## Active Architecture Decisions
 
