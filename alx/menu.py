@@ -16,16 +16,18 @@ from .processing import process_note
 from .ui.bulk_dialog import BulkGenerationDialog
 from .ui.config_dialog import ConfigDialog
 from .ui.error_dialog import ErrorDetailsDialog
+from .updates import setup_updates
 
 
 def setup_menu():
     # Create main menu for AI Language Explainer
-    ai_explainer_menu = QMenu("AI Language Explainer", mw)
+    ai_explainer_menu = QMenu("AI Language Explainer (tash)", mw)
     
     # Add settings as a submenu option
     settings_action = QAction("Settings", mw)
     qconnect(settings_action.triggered, open_settings)
     ai_explainer_menu.addAction(settings_action)
+    setup_updates(ai_explainer_menu)
     
     # Add the menu to the Tools menu
     mw.form.menuTools.addMenu(ai_explainer_menu)

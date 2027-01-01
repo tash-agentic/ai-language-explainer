@@ -1,7 +1,9 @@
 {
-  "name": "AI Language Explainer",
-  "homepage": "https://github.com/Immersion-Dojo/ai-language-explainer/",
-  "package": "375742312",
-  "version": "2.1.0",
-  "mod": 1750990221
+  "name": "AI Language Explainer (tash)",
+  "homepage": "https://github.com/tash-agentic/ai-language-explainer",
+  "package": "tash_ai_language_explainer",
+  "version": "2.2.0-beta.1",
+  "human_version": "2.2.0-beta.1",
+  "conflicts": ["375742312"],
+  "mod": 1798743538
 }

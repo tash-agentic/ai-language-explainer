@@ -38,7 +38,7 @@ def init() -> None:
         debug_log("Initializing AI Language Explainer addon")
 
         load_config()
-        debug_log(f"Configuration loaded: {CONFIG}")
+        debug_log("Configuration loaded")
 
         setup_menu()
         debug_log("Menu setup complete")
