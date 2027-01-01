@@ -263,72 +263,201 @@ def process_current_card():
 
 
 def add_button_to_reviewer():
+    """Add a compact, collapsible control above Kioku's reviewer buttons.
+
+    The control is inserted into Kioku UI Polish's #middle cell, before its
+    existing answer-button table. This keeps it in normal document flow (not
+    as a fixed overlay), so the bottom webview can grow to fit it without
+    covering Again/Hard/Good/Easy.
+    """
     try:
         debug_log("Adding button to reviewer")
-        
-        # Get reviewer bottombar element
         bottombar = mw.reviewer.bottom.web
-        
-        # Create JavaScript code to add button
-        js = """
+
+        js = r"""
         (function() {
-            console.log('Running AI Language Explainer button script');
-            
-            // Check if the button already exists
-            if (document.getElementById('gpt-button')) {
-                console.log('Button already exists, skipping');
+            console.log('Running AI Language Explainer compact reviewer control');
+
+            // The reviewer bottom webview is refreshed for each side/card.
+            // Avoid duplicate insertion if the hook fires more than once.
+            if (document.getElementById('gpt-button-container')) {
+                console.log('AI Language Explainer control already exists, skipping');
                 return;
             }
-            
-            // Create the button
+
+            // Kioku UI Polish places the answer-button table inside #middle.
+            // Keep the control as a sibling immediately before that table so
+            // Kioku's existing #middle > center/table selectors still match.
+            var middle = document.getElementById('middle');
+            if (!middle) {
+                // Graceful fallback for Anki layouts that do not use Kioku's
+                // #middle id: find the answer-button table's nearest center.
+                var answerButton = document.querySelector('button[data-ease], #ansbut');
+                if (answerButton) {
+                    middle = answerButton.closest('center') || answerButton.parentElement;
+                }
+            }
+            if (!middle) {
+                console.warn('AI Language Explainer: reviewer answer-button area not found');
+                return;
+            }
+
+            // Scope every style to this add-on's own IDs. The only layout
+            // adjustment is allowing Kioku's table to grow with the extra row.
+            if (!document.getElementById('gpt-reviewer-style')) {
+                var style = document.createElement('style');
+                style.id = 'gpt-reviewer-style';
+                style.textContent = `
+                    #innertable { height: auto !important; }
+                    #gpt-button-container {
+                        box-sizing: border-box;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        width: 100%;
+                        min-height: 20px;
+                        margin: 0 0 2px 0;
+                        padding: 0;
+                        position: relative;
+                        z-index: 1;
+                    }
+                    #gpt-button-toggle,
+                    #gpt-button,
+                    #gpt-button-collapse {
+                        box-sizing: border-box;
+                        display: inline-flex;
+                        align-items: center;
+                        justify-content: center;
+                        border: 0;
+                        border-radius: 6px;
+                        margin: 0;
+                        color: #fff;
+                        background: #4caf50;
+                        box-shadow: 0 1px 3px rgba(0,0,0,.22);
+                        font-family: inherit;
+                        font-weight: 600;
+                        line-height: 1.1;
+                        white-space: nowrap;
+                        cursor: pointer;
+                        -webkit-tap-highlight-color: transparent;
+                    }
+                    #gpt-button-toggle {
+                        min-width: 76px;
+                        height: 20px;
+                        min-height: 20px;
+                        padding: 1px 9px;
+                        font-size: 11px;
+                    }
+                    #gpt-button-action-row {
+                        display: none;
+                        align-items: center;
+                        justify-content: center;
+                        gap: 3px;
+                    }
+                    #gpt-button {
+                        min-width: 0;
+                        height: 26px;
+                        min-height: 26px;
+                        padding: 3px 10px;
+                        font-size: 12px;
+                    }
+                    #gpt-button-collapse {
+                        width: 25px;
+                        min-width: 25px;
+                        height: 26px;
+                        min-height: 26px;
+                        padding: 2px;
+                        font-size: 13px;
+                        background: #388e3c;
+                    }
+                    #gpt-button-toggle:active,
+                    #gpt-button:active,
+                    #gpt-button-collapse:active {
+                        filter: brightness(.88);
+                    }
+                    #gpt-button-toggle:focus-visible,
+                    #gpt-button:focus-visible,
+                    #gpt-button-collapse:focus-visible {
+                        outline: 2px solid currentColor;
+                        outline-offset: 2px;
+                    }
+                `;
+                (document.head || document.documentElement).appendChild(style);
+            }
+
+            var container = document.createElement('div');
+            container.id = 'gpt-button-container';
+
+            // The default state is deliberately compact. Tapping it expands
+            // the original full-text generation button; the adjacent chevron
+            // collapses it again. Generation continues through the original
+            // gpt_explanation bridge command.
+            var toggle = document.createElement('button');
+            toggle.id = 'gpt-button-toggle';
+            toggle.type = 'button';
+            toggle.textContent = '✦ AI explanation ▾';
+            toggle.setAttribute('aria-label', 'Expand AI explanation button');
+            toggle.setAttribute('aria-expanded', 'false');
+
+            var actionRow = document.createElement('div');
+            actionRow.id = 'gpt-button-action-row';
+
             var button = document.createElement('button');
             button.id = 'gpt-button';
-            button.className = 'btn';
-            button.style.margin = '5px';
-            button.style.padding = '6px 12px';
-            button.style.fontSize = '14px';
-            button.style.cursor = 'pointer';
-            button.style.backgroundColor = '#4CAF50';
-            button.style.color = 'white';
-            button.style.border = 'none';
-            button.style.borderRadius = '4px';
-            button.style.boxShadow = '0 2px 5px rgba(0,0,0,0.2)';
-            
-            button.innerText = 'Generate explanation';
-            
-            // Set up the click handler with debugging
+            button.type = 'button';
+            button.textContent = 'Generate explanation';
+            button.setAttribute('aria-label', 'Generate explanation');
             button.onclick = function() {
                 console.log('Generate explanation button clicked');
                 pycmd('gpt_explanation');
                 return false;
             };
-            
-            // Create a fixed position container at the top of the screen
-            var buttonContainer = document.createElement('div');
-            buttonContainer.id = 'gpt-button-container';
-            buttonContainer.style.position = 'fixed';
-            buttonContainer.style.top = '10px';
-            buttonContainer.style.left = '25%';
-            buttonContainer.style.transform = 'translateX(-50%)';
-            buttonContainer.style.zIndex = '9999';
-            buttonContainer.style.textAlign = 'center';
-            buttonContainer.style.backgroundColor = 'rgba(240, 240, 240, 0.9)';
-            buttonContainer.style.padding = '5px 10px';
-            buttonContainer.style.borderRadius = '5px';
-            buttonContainer.style.boxShadow = '0 2px 8px rgba(0,0,0,0.2)';
-            
-            buttonContainer.appendChild(button);
-            
-            // Add to the document body
-            document.body.appendChild(buttonContainer);
-            
-            console.log('AI Language Explainer button added successfully');
+
+            var collapse = document.createElement('button');
+            collapse.id = 'gpt-button-collapse';
+            collapse.type = 'button';
+            collapse.textContent = '▴';
+            collapse.setAttribute('aria-label', 'Collapse AI explanation button');
+            collapse.onclick = function() {
+                setExpanded(false);
+                return false;
+            };
+
+            actionRow.appendChild(button);
+            actionRow.appendChild(collapse);
+            container.appendChild(toggle);
+            container.appendChild(actionRow);
+
+            function requestReviewerResize() {
+                // Anki's BottomWebView measures documentElement.offsetHeight;
+                // ask it to repeat that measurement after this DOM change.
+                if (typeof pycmd === 'function') {
+                    pycmd('gpt_button_resize');
+                }
+            }
+
+            function setExpanded(expanded) {
+                toggle.style.display = expanded ? 'none' : 'inline-flex';
+                actionRow.style.display = expanded ? 'flex' : 'none';
+                toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+                requestReviewerResize();
+            }
+
+            toggle.onclick = function() {
+                setExpanded(true);
+                return false;
+            };
+
+            // Insert before the answer controls, without wrapping/reparenting
+            // their existing table or changing any of Kioku's button handlers.
+            middle.insertBefore(container, middle.firstChild);
+            requestReviewerResize();
+            console.log('AI Language Explainer compact reviewer control added');
         })();
         """
-        
-        # Inject JavaScript code
+
         bottombar.eval(js)
-        debug_log("JavaScript injected to add button")
+        debug_log("JavaScript injected to add compact reviewer control")
     except Exception as e:
         debug_log(f"Error adding button to reviewer: {str(e)}")
         debug_log(traceback.format_exc())
@@ -375,6 +504,19 @@ def on_card_shown(card=None):
         debug_log(traceback.format_exc())
 
 
+def _bridge_handled_result():
+    """Return the bridge result shape expected by the installed Anki version."""
+    try:
+        import anki
+        anki_version = int(anki.buildinfo.version.split('.')[0])
+        debug_log(f"Anki version: {anki_version}")
+        return (True, None) if anki_version >= 25 else True
+    except Exception as e:
+        debug_log(f"Error detecting Anki version: {e}")
+        # Anki 25+ expects the tuple; it is also the safest fallback here.
+        return (True, None)
+
+
 def on_js_message(handled, message, context):
     # Log the message for debugging
     debug_log(f"Received message: {message}, handled: {handled}, context: {context}")
@@ -386,26 +528,22 @@ def on_js_message(handled, message, context):
     else:
         cmd = message
     
-    # Check if this is our command
+    # The compact/expanded control changes the document height. Ask Anki's
+    # BottomWebView to remeasure it so the reviewer bar grows/shrinks instead
+    # of letting the new control overlap the answer buttons.
+    if cmd == "gpt_button_resize":
+        try:
+            bottom_web = mw.reviewer.bottom.web
+            QTimer.singleShot(0, bottom_web.adjustHeightToFit)
+        except Exception as e:
+            debug_log(f"Error resizing reviewer bottom bar: {e}")
+        return _bridge_handled_result()
+
+    # Check if this is our generation command.
     if cmd == "gpt_explanation":
         debug_log("Recognized gpt_explanation command, processing...")
         process_current_card()
-        
-        # Try to detect Anki version to return appropriate value
-        try:
-            import anki
-            anki_version = int(anki.buildinfo.version.split('.')[0])
-            debug_log(f"Anki version: {anki_version}")
-            if anki_version >= 25:
-                debug_log("Returning (True, None) for Anki 25+")
-                return (True, None)
-            else:
-                debug_log("Returning True for older Anki")
-                return True
-        except Exception as e:
-            debug_log(f"Error detecting Anki version: {e}")
-            # If we can't determine version, return a tuple which works in Anki 25
-            return (True, None)
+        return _bridge_handled_result()
     
     return handled
 

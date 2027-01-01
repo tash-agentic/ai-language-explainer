@@ -20,3 +20,6 @@ jobs:
 
       - name: Run repo governance invariants
         run: python3 tests/test_repo_invariants.py
+
+      - name: Test add-on packaging and fork updates
+        run: python3 -m unittest discover -s tests -v

@@ -104,7 +104,7 @@ def load_config() -> None:
         if key not in defaults:
             CONFIG[key] = value
 
-    debug_log(f"Final merged config: {CONFIG}")
+    debug_log("Add-on configuration merged")
 
 
 def save_config() -> None:
