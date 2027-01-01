@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import traceback
 
-from aqt import gui_hooks
+from aqt import gui_hooks, mw
 
 from .alx.config import (
     CONFIG,
@@ -41,6 +41,7 @@ def init() -> None:
         debug_log("Configuration loaded")
 
         setup_menu()
+        mw.addonManager.setConfigAction(__name__, open_settings)
         debug_log("Menu setup complete")
 
         debug_log("Registering hooks")

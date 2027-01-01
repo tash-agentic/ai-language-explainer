@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import requests
-import webbrowser
 
 from aqt import mw
 from aqt.qt import (
@@ -33,6 +32,7 @@ from ..config import (
     CONFIG,
     get_fields_for_note_type,
     get_note_types,
+    installed_version,
     load_config,
     save_config,
 )
@@ -56,6 +56,10 @@ class ConfigDialog(QDialog):
     def setup_ui(self):
         main_layout = QVBoxLayout()
         self.setLayout(main_layout)
+
+        self.installed_version_label = QLabel()
+        self.installed_version_label.setTextFormat(Qt.TextFormat.PlainText)
+        main_layout.addWidget(self.installed_version_label)
 
         tab_widget = QTabWidget()
         main_layout.addWidget(tab_widget)
@@ -114,6 +118,26 @@ class ConfigDialog(QDialog):
         # Checkbox for hiding the button
         self.hide_button_checkbox = QCheckBox("Hide 'Generate explanation' button during review")
         layout.addWidget(self.hide_button_checkbox)
+
+        layout.addWidget(QLabel("<b>Updates</b>"))
+        update_channel_layout = QHBoxLayout()
+        channel_label = QLabel("Update channel")
+        update_channel_layout.addWidget(channel_label)
+        self.update_channel_combo = QComboBox()
+        channel_label.setBuddy(self.update_channel_combo)
+        self.update_channel_combo.addItem("Stable (recommended)", "stable")
+        self.update_channel_combo.addItem("Beta", "beta")
+        update_channel_layout.addWidget(self.update_channel_combo)
+        update_channel_layout.addStretch()
+        layout.addLayout(update_channel_layout)
+
+        self.update_channel_warning = QLabel(
+            "Beta builds are for testing and development only. They may disrupt reviews. "
+            "Choose Stable for everyday use."
+        )
+        self.update_channel_warning.setWordWrap(True)
+        self.update_channel_combo.setAccessibleDescription(self.update_channel_warning.text())
+        layout.addWidget(self.update_channel_warning)
         layout.addStretch() # Add stretch
         tab_widget.addTab(ui_prefs_tab, "UI Preferences")
         
@@ -334,46 +358,6 @@ class ConfigDialog(QDialog):
         layout.addStretch() # Add stretch
         tab_widget.addTab(tts_gen_tab, "TTS Generation")
 
-        # Promotional section (appears on all tabs)
-        promo_widget = QWidget()
-        promo_layout = QVBoxLayout(promo_widget)
-        promo_layout.setContentsMargins(10, 8, 10, 5)
-        
-        # Add minimal spacing
-        promo_layout.addWidget(QLabel())  # Empty label for spacing
-        
-        # Promotional message
-        promo_label = QLabel("If you want to learn how to reach native-level fluency as fast as possible, click the button below.")
-        promo_label.setWordWrap(True)
-        promo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        promo_label.setStyleSheet("font-size: 12px; color: #666; margin: 5px 0px;")
-        promo_layout.addWidget(promo_label)
-        
-        # Promotional button
-        promo_button = QPushButton("Learn Language Learning Theory")
-        promo_button.setStyleSheet("""
-            QPushButton {
-                background-color: #4CAF50;
-                color: white;
-                border: none;
-                padding: 8px 16px;
-                font-size: 12px;
-                font-weight: bold;
-                border-radius: 4px;
-                margin: 5px 0px;
-            }
-            QPushButton:hover {
-                background-color: #45a049;
-            }
-            QPushButton:pressed {
-                background-color: #3d8b40;
-            }
-        """)
-        qconnect(promo_button.clicked, self.open_language_learning_community)
-        promo_layout.addWidget(promo_button, alignment=Qt.AlignmentFlag.AlignCenter)
-        
-        main_layout.addWidget(promo_widget)
-
         # Buttons (common to all tabs, so placed outside the tab_widget)
         button_layout = QHBoxLayout()
         save_button = QPushButton("Save")
@@ -420,6 +404,7 @@ class ConfigDialog(QDialog):
 
     def load_settings(self):
         load_config()
+        self.installed_version_label.setText(f"Installed version: {installed_version()}")
         
         # Set note type selection: use configured value or default to first available
         note_types = get_note_types()
@@ -467,6 +452,11 @@ class ConfigDialog(QDialog):
         self.disable_audio_checkbox.setChecked(CONFIG.get("disable_audio", False))
         self.hide_button_checkbox.setChecked(CONFIG.get("hide_button", False))
         self.disable_text_generation_checkbox.setChecked(CONFIG.get("disable_text_generation", False))
+        update_channel = CONFIG.get("update_channel", "stable")
+        channel_index = self.update_channel_combo.findData(update_channel)
+        if channel_index < 0:
+            channel_index = self.update_channel_combo.findData("stable")
+        self.update_channel_combo.setCurrentIndex(channel_index)
         
         self.update_tts_panels()
         self.update_text_generation_panels()
@@ -495,6 +485,7 @@ class ConfigDialog(QDialog):
         CONFIG["disable_audio"] = self.disable_audio_checkbox.isChecked()
         CONFIG["hide_button"] = self.hide_button_checkbox.isChecked()
         CONFIG["disable_text_generation"] = self.disable_text_generation_checkbox.isChecked()
+        CONFIG["update_channel"] = self.update_channel_combo.currentData() or "stable"
         
         # Save to disk
         save_config()
@@ -817,15 +808,6 @@ class ConfigDialog(QDialog):
             if btn and btn.property("style_id") == style_id:
                 self.voicevox_voices_table.selectRow(i)
                 break
-
-    def open_language_learning_community(self):
-        """Open the Matt vs Japan language learning community URL in the default browser"""
-        try:
-            webbrowser.open("https://www.skool.com/mattvsjapan/about?ref=837f80b041cf40e9a3979cd1561a67b2")
-            debug_log("Opened language learning community URL in browser")
-        except Exception as e:
-            debug_log(f"Error opening language learning community URL: {str(e)}")
-            QMessageBox.warning(self, "Error", f"Could not open the webpage. Please visit:\nhttps://www.skool.com/mattvsjapan/about?ref=837f80b041cf40e9a3979cd1561a67b2")
 
 
 __all__ = ["ConfigDialog"]

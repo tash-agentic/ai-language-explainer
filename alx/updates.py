@@ -18,6 +18,7 @@ PACKAGE = "tash_ai_language_explainer"
 RELEASES = f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=100"
 MAX_BYTES = 8 * 1024 * 1024
 VERSION = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-beta\.([0-9]+))?")
+CHANNELS = ("stable", "beta")
 
 
 @dataclass(frozen=True)
@@ -35,8 +36,23 @@ def version_key(version: str) -> tuple[int, ...]:
     return int(major), int(minor), int(patch), int(beta is None), int(beta or 0)
 
 
-def select_release(releases: list, installed: str) -> Release | None:
-    """Beta users can move to stable. Stable installs only follow stable releases."""
+def normalize_channel(channel) -> str:
+    return channel if channel in CHANNELS else "stable"
+
+
+def saved_channel(meta) -> str:
+    """Read the saved update channel. Missing or invalid values default to stable."""
+    if not isinstance(meta, dict):
+        return "stable"
+    config = meta.get("config")
+    if not isinstance(config, dict):
+        return "stable"
+    return normalize_channel(config.get("update_channel"))
+
+
+def select_release(releases: list, installed: str, channel: str = "stable") -> Release | None:
+    """Stable follows newer stable releases. Beta follows newer beta or stable releases."""
+    channel = normalize_channel(channel)
     best = version_key(installed)
     selected = None
     for release in releases:
@@ -46,7 +62,7 @@ def select_release(releases: list, installed: str) -> Release | None:
         version = tag.removeprefix("v")
         if release.get("draft") or not VERSION.fullmatch(version):
             continue
-        if "-beta." not in installed and (release.get("prerelease") or "-beta." in version):
+        if channel != "beta" and (release.get("prerelease") or "-beta." in version):
             continue
         key = version_key(version)
         if key <= best:
@@ -76,11 +92,11 @@ def _fetch(url: str) -> bytes:
     return data
 
 
-def check_release(installed: str) -> Release | None:
+def check_release(installed: str, channel: str = "stable") -> Release | None:
     releases = json.loads(_fetch(RELEASES))
     if not isinstance(releases, list):
         raise ValueError("Invalid GitHub response")
-    return select_release(releases, installed)
+    return select_release(releases, installed, channel)
 
 
 def download(release: Release) -> io.BytesIO:
@@ -132,7 +148,12 @@ def setup_updates(menu) -> None:
         meta.update(values)
         manager.writeAddonMeta(PACKAGE, meta)
 
-    def install_done(future):
+    def install_done(future, installed, channel):
+        current = manager.addonMeta(PACKAGE)
+        if saved_channel(current) != channel or current.get("human_version") != installed:
+            manual.setEnabled(True)
+            showInfo("The update channel or installed version changed. Check again for updates.")
+            return
         try:
             result = manager.install(future.result())
         except (OSError, HTTPException, ValueError, zipfile.BadZipFile, RuntimeError):
@@ -149,7 +170,10 @@ def setup_updates(menu) -> None:
         if not manual.isEnabled():
             return
         meta = manager.addonMeta(PACKAGE)
-        if automatic and time.time() - meta.get("tash_last_check", 0) < 86400:
+        channel = saved_channel(meta)
+        last_channel = meta.get("tash_last_channel")
+        if (automatic and last_channel == channel
+                and time.time() - meta.get("tash_last_check", 0) < 86400):
             return
         installed = meta.get("human_version")
         if not installed:
@@ -163,13 +187,16 @@ def setup_updates(menu) -> None:
 
         def checked(future):
             manual.setEnabled(True)
+            if saved_channel(manager.addonMeta(PACKAGE)) != channel:
+                check(automatic=automatic)
+                return
             try:
                 release = future.result()
             except (OSError, HTTPException, ValueError):
                 if not automatic:
                     showWarning("Could not check GitHub releases. Try again later.")
                 return
-            save_state(tash_last_check=int(time.time()))
+            save_state(tash_last_check=int(time.time()), tash_last_channel=channel)
             if not release:
                 if not automatic:
                     showInfo("No newer compatible release was found on GitHub.")
@@ -181,9 +208,13 @@ def setup_updates(menu) -> None:
                 save_state(tash_declined=release.version)
                 return
             manual.setEnabled(False)
-            mw.taskman.run_in_background(lambda: download(release), install_done, uses_collection=False)
+            mw.taskman.run_in_background(
+                lambda: download(release),
+                lambda result: install_done(result, installed, channel),
+                uses_collection=False,
+            )
 
-        mw.taskman.run_in_background(lambda: check_release(installed), checked, uses_collection=False)
+        mw.taskman.run_in_background(lambda: check_release(installed, channel), checked, uses_collection=False)
 
     qconnect(manual.triggered, lambda: check())
     gui_hooks.profile_did_open.append(lambda: check(automatic=True))

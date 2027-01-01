@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import subprocess
 import sys
 import unittest
 import zipfile
@@ -40,13 +41,43 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(MANIFEST["version"], MANIFEST["human_version"])
         self.assertEqual(MANIFEST["conflicts"], ["375742312"])
 
+    def test_updates_importable_without_aqt(self):
+        result = subprocess.run(
+            [sys.executable, "-c",
+             "import sys; sys.modules['aqt'] = None; import alx.updates as updates; "
+             "print(updates.PACKAGE)"],
+            cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), updates.PACKAGE)
+        self.assertNotIn("aqt", updates.__dict__)
+
+    def test_saved_channel_defaults_and_rejects_invalid_values(self):
+        self.assertEqual(updates.saved_channel({}), "stable")
+        self.assertEqual(updates.saved_channel({"config": {}}), "stable")
+        self.assertEqual(updates.saved_channel({"config": {"update_channel": "nightly"}}), "stable")
+        self.assertEqual(updates.saved_channel({"config": {"update_channel": "Beta"}}), "stable")
+        self.assertEqual(updates.saved_channel({"config": None}), "stable")
+        self.assertEqual(updates.saved_channel({"config": {"update_channel": "stable"}}), "stable")
+        self.assertEqual(updates.saved_channel({"config": {"update_channel": "beta"}}), "beta")
+        self.assertEqual(updates.normalize_channel(None), "stable")
+        self.assertIsNone(updates.select_release([entry("2.2.0-beta.2")], "2.2.0-beta.1"))
+
     def test_newest_compatible_release(self):
         releases = [entry("2.2.0-beta.10"), entry("2.2.0-beta.2"), entry("2.1.0")]
-        self.assertEqual(updates.select_release(releases, "2.2.0-beta.1").version, "2.2.0-beta.10")
-        self.assertIsNone(updates.select_release(releases, "2.1.0"))
+        self.assertEqual(
+            updates.select_release(releases, "2.2.0-beta.1", "beta").version, "2.2.0-beta.10"
+        )
+        self.assertIsNone(updates.select_release(releases, "2.1.0", "stable"))
+        self.assertEqual(
+            updates.select_release(releases, "2.1.0", "beta").version, "2.2.0-beta.10"
+        )
+        self.assertIsNone(updates.select_release(releases, "2.2.0-beta.1", "stable"))
         releases.append(entry("2.2.0"))
-        self.assertEqual(updates.select_release(releases, "2.2.0-beta.10").version, "2.2.0")
-        self.assertIsNone(updates.select_release(releases, "2.2.0"))
+        self.assertEqual(updates.select_release(releases, "2.2.0-beta.10", "beta").version, "2.2.0")
+        self.assertEqual(updates.select_release(releases, "2.2.0-beta.1", "stable").version, "2.2.0")
+        self.assertIsNone(updates.select_release(releases, "2.2.0", "stable"))
+        self.assertIsNone(updates.select_release(releases, "2.2.0", "beta"))
 
     def test_ignore_draft_foreign_or_unverifiable_assets(self):
         foreign = entry("3.0.0")
@@ -55,7 +86,7 @@ class ReleaseTests(unittest.TestCase):
         unsigned["assets"][0]["digest"] = None
         releases = [foreign, unsigned, dict(entry("4.0.0"), draft=True), entry("bad"), None]
         with patch.object(updates, "_fetch", return_value=json.dumps(releases).encode()) as fetch:
-            self.assertIsNone(updates.check_release("2.2.0-beta.1"))
+            self.assertIsNone(updates.check_release("2.2.0-beta.1", "beta"))
             fetch.assert_called_once_with(
                 "https://api.github.com/repos/tash-agentic/ai-language-explainer/releases?per_page=100"
             )
@@ -92,9 +123,15 @@ class ReleaseTests(unittest.TestCase):
 
 class UpdateInteractionTests(unittest.TestCase):
     def setUp(self):
-        self.meta = {"human_version": "2.2.0-beta.1", "config": {"note_type": "test"}}
+        self.meta = {
+            "human_version": "2.2.0-beta.1",
+            "config": {"note_type": "test", "update_channel": "beta"},
+        }
         self.manager = Mock()
-        self.manager.addonMeta.side_effect = lambda name: self.meta.copy()
+        self.manager.addonMeta.side_effect = lambda name: {
+            **self.meta,
+            "config": dict(self.meta.get("config") or {}),
+        }
         self.manager.writeAddonMeta.side_effect = lambda name, meta: self.meta.update(meta)
         self.manager.install.return_value = SimpleNamespace()
         self.action = Mock()
@@ -102,6 +139,8 @@ class UpdateInteractionTests(unittest.TestCase):
         self.action.setEnabled.side_effect = lambda value: setattr(self.action.isEnabled, "return_value", value)
         self.utils = Mock()
         self.utils.askUser.return_value = False
+        self.defer = False
+        self.pending = []
         hooks = SimpleNamespace(profile_did_open=[])
         mw = SimpleNamespace(addonManager=self.manager, taskman=SimpleNamespace(run_in_background=self.run_task))
         modules = {
@@ -115,22 +154,33 @@ class UpdateInteractionTests(unittest.TestCase):
         self.auto = hooks.profile_did_open[0]
         self.manual = self.utils.qconnect.call_args.args[1]
 
-    @staticmethod
-    def run_task(task, done, uses_collection):
+    def run_task(self, task, done, uses_collection):
         future = Future()
         try:
             future.set_result(task())
         except OSError as exc:
             future.set_exception(exc)
-        done(future)
+        if self.defer:
+            self.pending.append((future, done))
+        else:
+            done(future)
+
+    def flush(self):
+        while self.pending:
+            future, done = self.pending.pop(0)
+            done(future)
+
+    def github(self, *versions):
+        payload = json.dumps([entry(version) for version in versions]).encode()
+        return patch.object(updates, "_fetch", return_value=payload)
 
     def test_decline_suppresses_repeats_and_manual_retry_installs(self):
-        release = updates.select_release([entry("2.2.0-beta.2")], "2.2.0-beta.1")
+        release = updates.select_release([entry("2.2.0-beta.2")], "2.2.0-beta.1", "beta")
         with patch.object(updates, "check_release", return_value=release) as check, \
                 patch.object(updates, "download") as download:
             self.auto()
             self.auto()
-            check.assert_called_once()
+            check.assert_called_once_with("2.2.0-beta.1", "beta")
             self.meta["tash_last_check"] = 0
             self.auto()
             self.utils.askUser.assert_called_once()
@@ -140,7 +190,7 @@ class UpdateInteractionTests(unittest.TestCase):
             self.manual()
             download.assert_called_once_with(release)
             self.manager.install.assert_called_once_with(download.return_value)
-            self.assertEqual(self.meta["config"], {"note_type": "test"})
+            self.assertEqual(self.meta["config"], {"note_type": "test", "update_channel": "beta"})
             self.assertFalse(self.action.isEnabled())
 
     def test_offline_start_is_quiet_and_manual_retry_reports_failure(self):
@@ -163,7 +213,7 @@ class UpdateInteractionTests(unittest.TestCase):
             self.assertTrue(self.action.isEnabled())
 
     def test_failed_download_and_installer_rejection_allow_manual_retry(self):
-        release = updates.select_release([entry("2.2.0-beta.2")], "2.2.0-beta.1")
+        release = updates.select_release([entry("2.2.0-beta.2")], "2.2.0-beta.1", "beta")
         self.utils.askUser.return_value = True
         self.manager.install.side_effect = [object(), SimpleNamespace()]
         with patch.object(updates, "check_release", return_value=release), \
@@ -180,3 +230,92 @@ class UpdateInteractionTests(unittest.TestCase):
             self.manager.install.assert_called_with(b"second")
             self.utils.showInfo.assert_called_once()
             self.assertFalse(self.action.isEnabled())
+
+    def test_missing_or_invalid_channel_defaults_to_stable_for_manual_and_auto(self):
+        for config in ({"note_type": "test"}, {"note_type": "test", "update_channel": "nightly"}):
+            with self.subTest(config=config):
+                self.meta["config"] = dict(config)
+                self.meta.pop("tash_last_check", None)
+                self.meta.pop("tash_last_channel", None)
+                self.utils.askUser.reset_mock()
+                self.utils.showInfo.reset_mock()
+                with self.github("2.2.0-beta.2"):
+                    self.auto()
+                    self.utils.askUser.assert_not_called()
+                    self.manual()
+                    self.utils.askUser.assert_not_called()
+                    self.utils.showInfo.assert_called()
+                    self.assertIn("No newer compatible release", self.utils.showInfo.call_args.args[0])
+
+    def test_stable_channel_offers_newer_stable_from_beta_install(self):
+        self.meta["config"]["update_channel"] = "stable"
+        with self.github("2.2.0-beta.2", "2.2.0"):
+            self.auto()
+            self.utils.askUser.assert_called_once()
+            self.assertIn("2.2.0", self.utils.askUser.call_args.args[0])
+            self.assertNotIn("2.2.0-beta.2", self.utils.askUser.call_args.args[0])
+            self.utils.askUser.reset_mock()
+            self.manual()
+            self.utils.askUser.assert_called_once()
+            self.assertIn("2.2.0", self.utils.askUser.call_args.args[0])
+
+    def test_beta_channel_offers_newer_beta_for_manual_and_auto(self):
+        self.meta["human_version"] = "2.1.0"
+        self.meta["config"]["update_channel"] = "beta"
+        with self.github("2.2.0-beta.2"):
+            self.auto()
+            self.utils.askUser.assert_called_once()
+            self.assertIn("2.2.0-beta.2", self.utils.askUser.call_args.args[0])
+            self.utils.askUser.reset_mock()
+            self.manual()
+            self.utils.askUser.assert_called_once()
+            self.assertIn("2.2.0-beta.2", self.utils.askUser.call_args.args[0])
+
+    def test_channel_change_bypasses_throttle_and_uses_saved_channel(self):
+        self.meta["config"]["update_channel"] = "stable"
+        with self.github("2.2.0-beta.2", "2.3.0-beta.1"):
+            self.auto()
+            self.utils.askUser.assert_not_called()
+            self.assertEqual(self.meta["tash_last_channel"], "stable")
+            self.auto()
+            self.utils.askUser.assert_not_called()
+            self.meta["config"]["update_channel"] = "beta"
+            self.auto()
+            self.utils.askUser.assert_called_once()
+            self.assertIn("2.3.0-beta.1", self.utils.askUser.call_args.args[0])
+            self.assertEqual(self.meta["tash_last_channel"], "beta")
+            self.utils.askUser.reset_mock()
+            self.manual()
+            self.utils.askUser.assert_called_once()
+            self.assertIn("2.3.0-beta.1", self.utils.askUser.call_args.args[0])
+
+    def test_stale_response_discarded_after_channel_change(self):
+        self.meta["config"]["update_channel"] = "beta"
+        self.defer = True
+        with self.github("2.2.0-beta.2"):
+            self.auto()
+            self.assertEqual(len(self.pending), 1)
+            self.meta["config"]["update_channel"] = "stable"
+            self.defer = False
+            self.flush()
+            self.utils.askUser.assert_not_called()
+            self.assertEqual(self.meta.get("tash_last_channel"), "stable")
+            self.assertTrue(self.action.isEnabled())
+            self.manual()
+            self.utils.askUser.assert_not_called()
+            self.utils.showInfo.assert_called()
+            self.assertIn("No newer compatible release", self.utils.showInfo.call_args.args[0])
+
+    def test_switching_to_stable_during_beta_download_prevents_install(self):
+        self.utils.askUser.return_value = True
+        self.defer = True
+        with self.github("2.2.0-beta.2"), patch.object(updates, "download") as download:
+            self.manual()
+            future, checked = self.pending.pop()
+            checked(future)
+            download.assert_called_once()
+            self.meta["config"]["update_channel"] = "stable"
+            self.flush()
+            self.manager.install.assert_not_called()
+            self.assertTrue(self.action.isEnabled())
+            self.utils.showInfo.assert_called_once()

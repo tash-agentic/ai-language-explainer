@@ -2,7 +2,7 @@
 
 > **Generate AI-powered explanations for language learning with high-quality text-to-speech audio**
 
-**Version** `2.2.0-beta.1`
+**Version** `2.2.0-beta.2`
 
 **Package** `tash_ai_language_explainer`
 
@@ -31,8 +31,9 @@ This fork is maintained separately. Support, releases, and install files for **A
 
 ### Flexible configuration
 - Works with any note type, with configurable fields
-- Tabbed settings for organization
+- Tabbed settings that show the installed version
 - Options to disable text generation, disable audio generation, or hide the reviewer control
+- Update channel for Stable releases, with an explicit Beta opt-in for testing
 
 ### Kioku reviewer control
 During review, after the answer is shown, the add-on places a compact collapsible control above the answer buttons.
@@ -54,10 +55,11 @@ This fork is installed from a release file. It is a separate add-on from the ori
 1. Use the supplied `.ankiaddon` file, build one below, or download a published build from [this fork's releases](https://github.com/tash-agentic/ai-language-explainer/releases).
 2. In Anki, open **Tools > Add-ons > Install from file** and choose that `.ankiaddon` file.
 3. Restart Anki.
-4. Open **Tools > AI Language Explainer (tash) > Settings**.
+4. Open Settings from **Tools > AI Language Explainer (tash) > Settings** or **Tools > Add-ons > AI Language Explainer (tash) > Config**. The installed version is shown at the top of Settings.
 5. Set up your note type and field mappings.
 6. Add your OpenAI API key under the **Text Generation** tab.
 7. Choose a TTS engine if you want audio.
+8. Leave **UI Preferences > Update channel** on **Stable (recommended)** unless you are testing. Click **Save**.
 
 If you currently use the original add-on `375742312`, follow the one-time migration below before installing this package.
 
@@ -75,9 +77,15 @@ If you currently use the original add-on `375742312`, follow the one-time migrat
 
 ## Updates from this fork
 
-On profile open the add-on checks the fork's public GitHub releases in the background, waiting 24 hours after a successful check. The request sends no card data or API keys. Beta installs follow newer betas and stable releases. Stable installs follow stable releases only.
+On profile open the add-on checks the fork's public GitHub releases in the background, waiting 24 hours after a successful check. The request sends no card data or API keys.
+
+The saved **Update channel** chooses which newer releases are offered. **Stable (recommended)** is the default whenever the preference is missing or invalid, including upgrades. Stable follows newer stable releases. **Beta** is an explicit opt-in for development and testing, and it may be unstable. Beta follows newer beta and stable releases. Updates move only to a newer version.
+
+To change the channel, open Settings, go to **UI Preferences**, choose **Update channel**, and click **Save**. Everyday review should stay on Stable.
 
 Anki asks before downloading. Declining skips repeat reminders for that version. **Tools > AI Language Explainer (tash) > Check for updates…** retries immediately. After checking the download against GitHub's SHA-256 digest and verifying the package identity, the add-on uses Anki's installer. Restart Anki to load the update. You can also install a newer file directly.
+
+If you installed `2.2.0-beta.1`, that build can receive `2.2.0-beta.2` through its existing update check. After updating and restarting, open Settings and opt into **Beta** if you want later beta builds. Consent is still required before any download.
 
 ## Quick setup
 
@@ -144,9 +152,9 @@ Run this from the repository root with Python 3.12 or later.
 python tools/build_addon.py
 ```
 
-This version produces `dist/ai-language-explainer-2.2.0-beta.1.ankiaddon`. The build includes only the runtime files listed in the builder.
+This version produces `dist/ai-language-explainer-2.2.0-beta.2.ankiaddon`. The build includes only the runtime files listed in the builder.
 
-For a new release, set both `version` and `human_version` in `manifest.json` to the same higher version and refresh `mod` with the Unix timestamp. Keep the package ID unchanged. Run the tests and rebuild. Publish a [GitHub release](https://github.com/tash-agentic/ai-language-explainer/releases) with a matching tag such as `v2.2.0-beta.2` or `v2.2.0`, marking betas as prereleases. Attach the generated file without renaming it. The updater skips drafts, missing or differently named assets, and assets without a SHA-256 digest.
+For a new release, set both `version` and `human_version` in `manifest.json` to the same higher version and refresh `mod` with the Unix timestamp. Keep the package ID unchanged. Run the tests and rebuild. Publish a [GitHub release](https://github.com/tash-agentic/ai-language-explainer/releases) with a matching tag such as `v2.2.0-beta.3` or `v2.2.0`, marking betas as prereleases. Attach the generated file without renaming it. The updater skips drafts, missing or differently named assets, and assets without a SHA-256 digest.
 
 ```powershell
 python tests/test_repo_invariants.py; python -m unittest discover -s tests
