@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
+from pathlib import Path
 from typing import Dict, List
 
 from aqt import mw
 
 from .logging import debug_log
+from .updates import normalize_channel
 
 
 _ADDON_MODULE_NAME: str | None = None
@@ -49,6 +50,7 @@ CONFIG: Dict[str, object] = {
     "disable_text_generation": False,
     "disable_audio": False,
     "hide_button": False,
+    "update_channel": "stable",
 }
 
 
@@ -65,20 +67,23 @@ def _module_name() -> str:
     return __name__.split(".")[0]
 
 
+def installed_version() -> str:
+    """Use Anki's installed version, falling back to the packaged manifest."""
+    version = mw.addonManager.addonMeta(_module_name()).get("human_version")
+    if isinstance(version, str) and version:
+        return version
+    try:
+        manifest = Path(__file__).resolve().parents[1] / "manifest.json"
+        return json.loads(manifest.read_text(encoding="utf-8"))["version"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "Unknown"
+
+
 def load_config() -> None:
     """Load configuration from meta.json and the Anki add-on config store."""
 
-    addon_dir = os.path.dirname(os.path.abspath(__file__))
-    addon_root = os.path.dirname(addon_dir)
-
-    defaults = {}
-    try:
-        with open(os.path.join(addon_root, "meta.json"), encoding="utf-8") as meta_file:
-            meta = json.load(meta_file)
-            defaults = meta.get("config", {}) or {}
-    except Exception:
-        pass
-
+    # Anki's getConfig() can return None for add-ons without a config.json.
+    defaults = mw.addonManager.addonMeta(_module_name()).get("config") or {}
     user = mw.addonManager.getConfig(_module_name()) or {}
 
     rename_map = {
@@ -103,6 +108,11 @@ def load_config() -> None:
     for key, value in user.items():
         if key not in defaults:
             CONFIG[key] = value
+
+    # Re-read the preference on every open, even when it has been removed.
+    CONFIG["update_channel"] = normalize_channel(
+        user.get("update_channel", defaults.get("update_channel"))
+    )
 
     debug_log("Add-on configuration merged")
 
@@ -132,6 +142,7 @@ def get_fields_for_note_type(note_type_name: str) -> List[str]:
 __all__ = [
     "CONFIG",
     "set_addon_module_name",
+    "installed_version",
     "load_config",
     "save_config",
     "get_note_types",
