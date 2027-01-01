@@ -12,7 +12,7 @@ from aqt.utils import qconnect, showInfo
 
 from .config import CONFIG
 from .logging import debug_log
-from .processing import process_note
+from .processing import missing_credentials_message, process_note
 from .ui.bulk_dialog import BulkGenerationDialog
 from .ui.config_dialog import ConfigDialog
 from .ui.error_dialog import ErrorDetailsDialog
@@ -55,11 +55,6 @@ def batch_process_notes():
         showInfo("No cards selected. Please select cards to process.")
         return
     
-    # Check if configuration is loaded
-    if not CONFIG["openai_key"]:
-        showInfo("Please set your OpenAI API key in the AI Language Explainer Settings.")
-        return
-    
     # Show the bulk generation options dialog with selected notes for analysis
     bulk_dialog = BulkGenerationDialog(mw, selected_notes)
     if bulk_dialog.exec() != QDialog.DialogCode.Accepted:
@@ -69,13 +64,16 @@ def batch_process_notes():
     # Get the generation options from the dialog (4 values: generate_text, generate_audio, override_text, override_audio)
     generate_text, generate_audio, override_text, override_audio = bulk_dialog.get_generation_options()
     debug_log(f"Bulk generation options: generate_text={generate_text}, generate_audio={generate_audio}, override_text={override_text}, override_audio={override_audio}")
+
+    needs_text = bool(generate_text) and not CONFIG.get("disable_text_generation", False)
+    needs_audio = bool(generate_audio) and not CONFIG.get("disable_audio", False)
+    cred_error = missing_credentials_message(needs_text=needs_text, needs_audio=needs_audio)
+    if cred_error:
+        showInfo(cred_error)
+        return
     
-    # Store generation flags for backend processing
-    CONFIG["generate_text"] = generate_text
-    CONFIG["generate_audio"] = generate_audio
-    CONFIG["override_text"] = override_text
-    CONFIG["override_audio"] = override_audio
-    
+    settings = CONFIG.copy()
+
     # Create a progress dialog with fixed width to avoid the resizing issue
     progress = QProgressDialog("Processing cards...", "Cancel", 0, len(selected_notes) + 1, mw)
     progress.setWindowTitle("AI Language Explainer Batch Processing")
@@ -118,13 +116,13 @@ def batch_process_notes():
 
                 # Skip processing if note type doesn't match configured type
                 model_name = note.note_type()["name"]
-                if model_name != CONFIG["note_type"]:
-                    debug_log(f"Skipping note {note_id}: Note type {model_name} doesn't match configured type {CONFIG['note_type']}")
+                if model_name != settings["note_type"]:
+                    debug_log(f"Skipping note {note_id}: Note type {model_name} doesn't match configured type {settings['note_type']}")
                     missing_fields_count += 1
                     continue
 
                 # Skip processing if required fields are missing
-                required_fields = [CONFIG["word_field"], CONFIG["sentence_field"]]
+                required_fields = [settings["word_field"], settings["sentence_field"]]
                 if not all(field in note and field in note.keys() for field in required_fields):
                     debug_log(f"Skipping note {note_id}: Missing required fields")
                     missing_fields_count += 1
@@ -133,15 +131,15 @@ def batch_process_notes():
                 # Extract card info for error reporting
                 card_info = "Unknown"
                 try:
-                    if CONFIG["word_field"] in note:
-                        word = note[CONFIG["word_field"]]
+                    if settings["word_field"] in note:
+                        word = note[settings["word_field"]]
                         # Truncate if too long
                         card_info = word[:50] + "..." if len(word) > 50 else word
                 except Exception:
                     pass
 
                 # Process the note with separate generation flags
-                success, message = process_note(note, generate_text, generate_audio, override_text, override_audio, progress_callback=None)
+                success, message = process_note(note, generate_text, generate_audio, override_text, override_audio, progress_callback=None, config=settings)
                 if success:
                     # Check for different skip messages that were updated
                     if "already exists" in message or "not requested" in message:

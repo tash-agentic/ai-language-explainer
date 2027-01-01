@@ -4,12 +4,88 @@ from __future__ import annotations
 
 import os
 import traceback
+
 from .config import CONFIG
 from .logging import debug_log
-from ..api_handler import generate_audio as backend_generate_audio, process_with_openai
+from .prompts import render_prompt
+from .providers import generate_text
+
+# process_note() uses a generate_text flag, so call the provider through this alias.
+provider_generate_text = generate_text
+
+SUPPORTED_TEXT_PROVIDERS = ("openai", "gemini", "anthropic")
+_PROVIDER_LABELS = {
+    "openai": "OpenAI",
+    "gemini": "Gemini",
+    "anthropic": "Anthropic",
+}
+_DEFAULT_MODELS = {
+    "openai": "gpt-4.1",
+    "gemini": "gemini-3.8-flash",
+    "anthropic": "claude-haiku-5-5",
+}
 
 
-def process_note_debug(note, generate_text, generate_audio, override_text, override_audio, progress_callback=None):
+def _backend_generate_audio(api_key, text, *, settings):
+    """Import the Anki audio backend only when audio is actually generated."""
+    from ..api_handler import generate_audio as backend_generate_audio
+
+    return backend_generate_audio(api_key, text, settings=settings)
+
+
+def normalized_text_provider(config=None) -> str:
+    """Return the configured text provider, defaulting to legacy OpenAI."""
+
+    settings = CONFIG if config is None else config
+    provider = settings.get("text_provider") if hasattr(settings, "get") else None
+    if not isinstance(provider, str) or not provider.strip():
+        return "openai"
+    return provider.strip().lower()
+
+
+def missing_credentials_message(*, needs_text: bool, needs_audio: bool, config=None):
+    """Return a safe credential error, or None when generation can proceed."""
+
+    settings = CONFIG if config is None else config
+    if needs_text:
+        provider = normalized_text_provider(settings)
+        if provider not in SUPPORTED_TEXT_PROVIDERS:
+            return "Unsupported text provider. Choose OpenAI, Gemini, or Anthropic in settings."
+        key = _config_secret(settings, f"{provider}_key")
+        if not key:
+            label = _PROVIDER_LABELS[provider]
+            return f"No {label} API key set. Please set your API key in the settings."
+
+    if needs_audio and settings.get("tts_engine", "OpenAI TTS") == "OpenAI TTS":
+        if not _config_secret(settings, "openai_key"):
+            return "No OpenAI API key set. OpenAI TTS requires an OpenAI API key."
+    if needs_audio and settings.get("tts_engine") == "ElevenLabs":
+        if not _config_secret(settings, "elevenlabs_key") or not settings.get("elevenlabs_voice_id"):
+            return "ElevenLabs requires a shared API key and a voice ID for this profile."
+    return None
+
+
+def _config_secret(settings, key: str) -> str:
+    value = settings.get(key, "") if hasattr(settings, "get") else ""
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _text_request_settings(settings=None):
+    config = CONFIG if settings is None else settings
+    provider = normalized_text_provider(config)
+    api_key = _config_secret(config, f"{provider}_key")
+    model_value = config.get(f"{provider}_model", "") if hasattr(config, "get") else ""
+    model = model_value.strip() if isinstance(model_value, str) else ""
+    if not model:
+        model = _DEFAULT_MODELS.get(provider, "")
+    return provider, api_key, model
+
+
+def _provider_label(provider: str) -> str:
+    return _PROVIDER_LABELS.get(provider, "the AI provider")
+
+
+def process_note_debug(note, generate_text, generate_audio, override_text, override_audio, progress_callback=None, *, config=None):
     """
     Process a note to generate text explanations and/or audio based on user preferences.
     
@@ -35,37 +111,31 @@ def process_note_debug(note, generate_text, generate_audio, override_text, overr
     Returns:
         tuple: (success: bool, message: str) indicating result and details
     """
-    addon_dir = os.path.dirname(os.path.abspath(__file__))
-    debug_log_path = os.path.join(addon_dir, "process_debug.txt")
-    
+    # Retain the selected fields and provider even if settings change during a request.
+    settings = (CONFIG if config is None else config).copy()
     debug_log("=== PROCESS NOTE START ===")
     debug_log(f"Note ID: {note.id}")
     
     try:
-        if not CONFIG["openai_key"]:
-            debug_log("No API key set")
-            return False, "No OpenAI API key set. Please set your API key in the settings."
-
         # Extract data from note
         debug_log("Extracting data from note")
-        word = note[CONFIG["word_field"]] if CONFIG["word_field"] in note else ""
-        sentence = note[CONFIG["sentence_field"]] if CONFIG["sentence_field"] in note else ""
-        definition = ""
-        debug_log(f"Word field: {CONFIG['word_field']} = {word[:30]}...")
-        debug_log(f"Sentence field: {CONFIG['sentence_field']} = {sentence[:30]}...")
+        word = note[settings["word_field"]] if settings["word_field"] in note else ""
+        sentence = note[settings["sentence_field"]] if settings["sentence_field"] in note else ""
+        debug_log(f"Word field: {settings['word_field']} (length {len(word) if isinstance(word, str) else 0})")
+        debug_log(f"Sentence field: {settings['sentence_field']} (length {len(sentence) if isinstance(sentence, str) else 0})")
         
         # Check if text generation is disabled in settings
-        text_generation_disabled = CONFIG.get("disable_text_generation", False)
+        text_generation_disabled = settings.get("disable_text_generation", False)
         debug_log(f"Text generation disabled: {text_generation_disabled}")
         
         # === STEP 1: Check current field states ===
         # Check what content currently exists in the target fields
-        explanation_exists = CONFIG["explanation_field"] in note and note[CONFIG["explanation_field"]].strip()
-        audio_exists = CONFIG["explanation_audio_field"] in note and note[CONFIG["explanation_audio_field"]].strip()
+        explanation_exists = settings["explanation_field"] in note and bool(note[settings["explanation_field"]].strip())
+        audio_exists = settings["explanation_audio_field"] in note and bool(note[settings["explanation_audio_field"]].strip())
         
         debug_log(f"=== FIELD STATE ANALYSIS ===")
-        debug_log(f"Explanation field '{CONFIG['explanation_field']}' exists: {explanation_exists}")
-        debug_log(f"Audio field '{CONFIG['explanation_audio_field']}' exists: {audio_exists}")
+        debug_log(f"Explanation field '{settings['explanation_field']}' exists: {explanation_exists}")
+        debug_log(f"Audio field '{settings['explanation_audio_field']}' exists: {audio_exists}")
         
         # === STEP 2: Log user's checkbox selections ===
         debug_log(f"=== USER CHECKBOX SELECTIONS ===")
@@ -77,7 +147,7 @@ def process_note_debug(note, generate_text, generate_audio, override_text, overr
         # === STEP 3: Check system settings ===
         debug_log(f"=== SYSTEM SETTINGS ===")
         debug_log(f"Text generation disabled: {text_generation_disabled}")
-        debug_log(f"Audio generation disabled: {CONFIG.get('disable_audio', False)}")
+        debug_log(f"Audio generation disabled: {settings.get('disable_audio', False)}")
         
         # === STEP 4: Determine what should be generated ===
         # 
@@ -110,7 +180,7 @@ def process_note_debug(note, generate_text, generate_audio, override_text, overr
         # Audio decision breakdown  
         audio_user_wants = generate_audio  # Did user check "Generate Audio"?
         audio_needed = not audio_exists or override_audio  # Is audio needed? (empty OR override requested)
-        audio_allowed = not CONFIG.get("disable_audio", False)  # Is audio generation enabled in settings?
+        audio_allowed = not settings.get("disable_audio", False)  # Is audio generation enabled in settings?
         should_generate_audio = audio_user_wants and audio_needed and audio_allowed
         
         debug_log(f"AUDIO DECISION:")
@@ -131,7 +201,7 @@ def process_note_debug(note, generate_text, generate_audio, override_text, overr
             reasons = []
             if not text_user_wants and not audio_user_wants:
                 reasons.append("no generation requested")
-            elif text_generation_disabled and CONFIG.get("disable_audio", False):
+            elif text_generation_disabled and settings.get("disable_audio", False):
                 reasons.append("both text and audio generation disabled in settings")
             elif explanation_exists and not override_text and audio_exists and not override_audio:
                 reasons.append("content already exists and no override requested")
@@ -149,74 +219,87 @@ def process_note_debug(note, generate_text, generate_audio, override_text, overr
         debug_log(f"PROCEEDING: At least one type of generation is needed")
         debug_log(f"Will generate text: {should_generate_text}")
         debug_log(f"Will generate audio: {should_generate_audio}")
+
+        # Validate destinations before any billable request. A profile may have
+        # been configured for another collection with different fields.
+        inputs = {settings["word_field"], settings["sentence_field"]}
+        inputs.update(row.get("field") for row in settings.get("extra_fields", []) if isinstance(row, dict))
+        text_target = settings["explanation_field"]
+        audio_target = settings["explanation_audio_field"]
+        for needed, target, label in (
+            (should_generate_text, text_target, "explanation"),
+            (should_generate_audio, audio_target, "audio"),
+        ):
+            if not needed:
+                continue
+            if not target or target not in note:
+                return False, f"Choose an existing {label} output field in Note & Fields."
+            if target in inputs or (text_allowed and audio_allowed and text_target == audio_target):
+                return False, "Choose separate input and output fields in Note & Fields."
+
+        cred_error = missing_credentials_message(
+            needs_text=should_generate_text,
+            needs_audio=should_generate_audio, config=settings,
+        )
+        if cred_error:
+            debug_log("Missing credentials for requested generation")
+            return False, cred_error
         
-        # Process with OpenAI (only if text generation is needed)
+        # Generate explanation text only when needed. Prompt validation happens here.
         explanation = None
         if should_generate_text:
-            debug_log("Text generation needed - preparing prompt for OpenAI")
+            debug_log("Text generation needed - preparing prompt")
             try:
-                prompt = CONFIG["gpt_prompt"].format(
-                    word=word,
-                    sentence=sentence,
-                    definition=definition
-                )
-            except KeyError as e:
-                debug_log(f"KeyError in prompt formatting: {str(e)}")
-                debug_log(f"Prompt template: {CONFIG['gpt_prompt']}")
-                debug_log(f"Available variables: word='{word}', sentence='{sentence}', definition='{definition}'")
-                return False, f"Error in prompt template: missing placeholder {str(e)}"
-            
-            debug_log("Calling process_with_openai")
+                prompt = render_prompt(settings, note)
+            except ValueError as e:
+                debug_log(f"Prompt rendering failed: {e}")
+                return False, str(e)
+
+            provider, api_key, model = _text_request_settings(settings)
+            debug_log(f"Calling generate_text with provider={provider}")
             try:
                 if progress_callback and callable(progress_callback):
-                    progress_callback("Sending request to OpenAI...")
+                    progress_callback(f"Sending request to {_provider_label(provider)}...")
 
-                explanation = process_with_openai(CONFIG["openai_key"], prompt, CONFIG["openai_model"])
-                debug_log(f"Received explanation: {explanation[:50]}...")
+                explanation = provider_generate_text(provider, api_key, model, prompt)
+                if not isinstance(explanation, str) or not explanation.strip():
+                    debug_log("Provider returned an empty explanation")
+                    return False, "The AI provider returned an empty explanation."
+                debug_log(f"Received explanation length: {len(explanation)}")
 
                 if progress_callback and callable(progress_callback):
-                    progress_callback("Received explanation from OpenAI")
+                    progress_callback(f"Received explanation from {_provider_label(provider)}")
             except Exception as e:
-                debug_log(f"Error in process_with_openai: {str(e)}")
+                debug_log(f"Error in generate_text: {str(e)}")
                 return False, str(e)
         else:
             debug_log("Text generation not needed - using existing content for audio generation")
             # Use existing explanation for audio generation if available
-            if CONFIG["explanation_field"] in note and note[CONFIG["explanation_field"]].strip():
-                explanation = note[CONFIG["explanation_field"]]
+            if text_target != audio_target and explanation_exists:
+                explanation = note[settings["explanation_field"]]
                 debug_log("Using existing explanation text for audio generation")
             else:
                 # Use word for audio generation if no explanation exists
                 explanation = word if word else "テスト"
-                debug_log(f"No existing explanation, using word for audio: {explanation}")
+                debug_log("No existing explanation, using word for audio generation")
             
             if progress_callback and callable(progress_callback):
                 progress_callback("Using existing content for audio generation")
         
         # Save explanation to note (only if text generation was performed and we have new content)
-        if should_generate_text and CONFIG["explanation_field"] in note:
-            debug_log(f"Saving newly generated explanation to field: {CONFIG['explanation_field']}")
+        if should_generate_text and settings["explanation_field"] in note:
+            debug_log(f"Saving newly generated explanation to field: {settings['explanation_field']}")
             try:
-                note[CONFIG["explanation_field"]] = explanation
+                note[settings["explanation_field"]] = explanation
                 debug_log("Newly generated explanation saved to note")
                 
                 if progress_callback and callable(progress_callback):
                     progress_callback("Explanation saved to note")
             except Exception as e:
-                debug_log(f"Error setting explanation field: {CONFIG['explanation_field']}: {str(e)}")
+                debug_log(f"Error setting explanation field: {settings['explanation_field']}: {str(e)}")
                 return False, f"Error saving explanation to note: {str(e)}"
         elif not should_generate_text:
             debug_log("Text generation not performed, skipping explanation field update")
-        
-        # Also try the "explanation" field (with correct spelling) if it exists (only if text generation was performed)
-        if should_generate_text and "explanation" in note and CONFIG["explanation_field"] != "explanation":
-            debug_log("Also saving newly generated explanation to 'explanation' field (correct spelling)")
-            try:
-                note["explanation"] = explanation
-                debug_log("Explanation saved to note (correct spelling field)")
-            except Exception as e:
-                debug_log(f"Error setting explanation field (correct spelling): {str(e)}")
-                # Continue even if this fails
         
         # Audio generation using the selected TTS engine
         debug_log("Starting audio generation step")
@@ -227,42 +310,30 @@ def process_note_debug(note, generate_text, generate_audio, override_text, overr
         if should_generate_audio:
             debug_log("Audio generation needed - proceeding with TTS")
             # Only generate if the audio field exists
-            if CONFIG["explanation_audio_field"] in note:
-                debug_log(f"Audio field found: {CONFIG['explanation_audio_field']}")
+            if settings["explanation_audio_field"] in note:
+                debug_log(f"Audio field found: {settings['explanation_audio_field']}")
                 try:
                     # Update progress callback
                     if progress_callback and callable(progress_callback):
-                        progress_callback(f"Generating audio with {CONFIG['tts_engine']}...")
+                        progress_callback(f"Generating audio with {settings['tts_engine']}...")
                     # Generate audio using the explanation text (existing or newly generated)
-                    debug_log(f"Calling generate_audio with engine: {CONFIG['tts_engine']}")
-                    debug_log(f"Audio generation parameters: api_key_length={len(CONFIG.get('openai_key', ''))}, explanation_length={len(explanation)}")
-
-                    # Prepare parameters for audio generation with detailed logging
-                    api_key = CONFIG.get("openai_key", "")
-                    aivis_style_id = CONFIG.get("aivisspeech_style_id") if CONFIG['tts_engine'] == 'AivisSpeech' else None
-                    voicevox_style_id = CONFIG.get("voicevox_style_id") if CONFIG['tts_engine'] == 'VoiceVox' else None
-
+                    debug_log(f"Calling generate_audio with engine: {settings['tts_engine']}")
                     debug_log(
-                        f"Calling generate_audio with: api_key='{api_key[:10] if api_key else 'None'}...', "
-                        f"text_length={len(explanation)}, aivis_style_id={aivis_style_id}, "
-                        f"voicevox_style_id={voicevox_style_id}"
+                        f"Audio generation parameters: api_key_set={bool(_config_secret(settings, 'openai_key'))}, "
+                        f"explanation_length={len(explanation) if isinstance(explanation, str) else 0}"
                     )
 
-                    selected_style_override = aivis_style_id if aivis_style_id is not None else voicevox_style_id
-
-                    audio_path = backend_generate_audio(
-                        api_key,
-                        explanation,
-                        style_id_override=selected_style_override
-                    )
+                    # OpenAI TTS is the only engine that receives openai_key.
+                    api_key = _config_secret(settings, "openai_key") if settings["tts_engine"] == "OpenAI TTS" else ""
+                    audio_path = _backend_generate_audio(api_key, explanation, settings=settings)
                     if audio_path:
-                        debug_log(f"Audio generated successfully: {audio_path}")
+                        debug_log("Audio generated successfully")
                         audio_path_result[0] = audio_path
                     else:
-                        audio_error = f"{CONFIG['tts_engine']} audio generation failed: No audio file returned"
+                        audio_error = f"{settings['tts_engine']} audio generation failed: No audio file returned"
                         debug_log(audio_error)
                 except Exception as e:
-                    audio_error = f"{CONFIG['tts_engine']} audio generation error: {str(e)}"
+                    audio_error = f"{settings['tts_engine']} audio generation error: {str(e)}"
                     debug_log(f"Error during audio generation: {str(e)}")
 
                 # Save audio result to note if generation was successful
@@ -270,41 +341,25 @@ def process_note_debug(note, generate_text, generate_audio, override_text, overr
                     # If the returned value is already an Anki sound tag, use it as-is,
                     # otherwise wrap the filename in one. This prevents double "[sound:" tags
                     if str(audio_path_result[0]).startswith("[sound:") and str(audio_path_result[0]).endswith("]"):
-                        note[CONFIG["explanation_audio_field"]] = audio_path_result[0]
+                        note[settings["explanation_audio_field"]] = audio_path_result[0]
                     else:
                         audio_filename = os.path.basename(audio_path_result[0])
-                        note[CONFIG["explanation_audio_field"]] = f"[sound:{audio_filename}]"
+                        note[settings["explanation_audio_field"]] = f"[sound:{audio_filename}]"
                     debug_log("Audio reference saved to note")
-                else:
-                    # Audio generation failed - add placeholder and prepare to return error
-                    note[CONFIG["explanation_audio_field"]] = "[Audio generation failed]"
+                elif not audio_exists:
+                    # Preserve existing audio if a replacement fails.
+                    note[settings["explanation_audio_field"]] = "[Audio generation failed]"
                     debug_log("Audio generation failed, placeholder saved")
             else:
-                audio_error = f"Audio field '{CONFIG['explanation_audio_field']}' not found in note"
+                audio_error = f"Audio field '{settings['explanation_audio_field']}' not found in note"
                 debug_log(audio_error)
         
-        elif CONFIG.get("disable_audio", False):
+        elif settings.get("disable_audio", False):
             debug_log("Audio generation is disabled in settings - leaving audio field unchanged")
             # Don't modify the audio field when audio generation is disabled
         else:
             debug_log("Audio generation not needed - leaving audio field unchanged")
             # Don't modify the audio field when audio override is not requested
-        
-        # Also handle the "explanationAudio" field (with correct spelling) if it exists
-        if should_generate_audio and "explanationAudio" in note and CONFIG["explanation_audio_field"] != "explanationAudio":
-            debug_log("Also updating 'explanationAudio' field (correct spelling)")
-            if audio_path_result[0]:
-                # If the returned value is already an Anki sound tag, use it as-is,
-                # otherwise wrap the filename in one. This prevents double "[sound:" tags
-                if str(audio_path_result[0]).startswith("[sound:") and str(audio_path_result[0]).endswith("]"):
-                    note["explanationAudio"] = audio_path_result[0]
-                else:
-                    audio_filename = os.path.basename(audio_path_result[0])
-                    note["explanationAudio"] = f"[sound:{audio_filename}]"
-                debug_log("Audio reference saved to explanationAudio field (correct spelling)")
-            else:
-                note["explanationAudio"] = "[Audio generation failed]"
-                debug_log("Audio generation failed, setting placeholder in explanationAudio field")
         
         # Save changes - wrap in try/except to catch any issues
         try:
@@ -338,4 +393,9 @@ def process_note_debug(note, generate_text, generate_audio, override_text, overr
 process_note = process_note_debug
 
 
-__all__ = ["process_note", "process_note_debug"]
+__all__ = [
+    "missing_credentials_message",
+    "normalized_text_provider",
+    "process_note",
+    "process_note_debug",
+]

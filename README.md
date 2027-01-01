@@ -2,11 +2,11 @@
 
 > **Generate AI-powered explanations for language learning with high-quality text-to-speech audio**
 
-**Version** `2.2.0-beta.2`
+**Source build** `2.2.0-beta.3`
 
 **Package** `tash_ai_language_explainer`
 
-This Anki add-on helps language learners understand vocabulary words in context by generating explanations of target words using OpenAI's models and matching audio.
+This Anki add-on helps language learners understand vocabulary words in context by generating explanations of target words using OpenAI, Google Gemini or Anthropic Claude, with optional matching audio.
 
 This repository is an independent fork maintained at [tash-agentic/ai-language-explainer](https://github.com/tash-agentic/ai-language-explainer). Use this repository for builds, documentation and contributions.
 
@@ -20,7 +20,7 @@ This fork is maintained separately. Support, releases, and install files for **A
 
 ### Intelligent explanations
 - Automatically generates contextual explanations for target words based on an example sentence and usage.
-- Choose any OpenAI text model (for example GPT-4.1, GPT-4o, or GPT-3.5) for accurate, beginner-friendly explanations.
+- Pick a suggested model, fetch models from your provider or enter a model ID directly.
 - Customizable prompts to match your learning style and level.
 
 ### High-quality audio generation
@@ -36,12 +36,7 @@ This fork is maintained separately. Support, releases, and install files for **A
 - Update channel for Stable releases, with an explicit Beta opt-in for testing
 
 ### Kioku reviewer control
-During review, after the answer is shown, the add-on places a compact collapsible control above the answer buttons.
-
-- The default state is a small **✦ AI explanation ▾** toggle, sized for Kioku's mobile reviewer.
-- Tap the toggle to expand **Generate explanation** and a collapse chevron.
-- The control sits in the reviewer layout above Again / Hard / Good / Easy, so those buttons stay visible.
-- On layouts that do not use Kioku's reviewer structure, the add-on falls back to the nearest answer-button area.
+After showing the answer, tap **Generate explanation** once to fill missing enabled outputs. The compact button stays above the answer buttons at a fixed size. When every enabled output already has content, you can choose what to replace or cancel. Use the browser for selective replacements across several cards.
 
 ### User experience
 - Generation during card review
@@ -56,10 +51,10 @@ This fork is installed from a release file. It is a separate add-on from the ori
 2. In Anki, open **Tools > Add-ons > Install from file** and choose that `.ankiaddon` file.
 3. Restart Anki.
 4. Open Settings from **Tools > AI Language Explainer (tash) > Settings** or **Tools > Add-ons > AI Language Explainer (tash) > Config**. The installed version is shown at the top of Settings.
-5. Set up your note type and field mappings.
-6. Add your OpenAI API key under the **Text Generation** tab.
-7. Choose a TTS engine if you want audio.
-8. Leave **UI Preferences > Update channel** on **Stable (recommended)** unless you are testing. Click **Save**.
+5. On **Note & Fields**, choose your note type, word and sentence. Choose separate output fields for explanation and audio, or disable the corresponding generation option.
+6. Open **AI Preferences**. Your existing OpenAI key will already be there, masked. Add keys for any other services you plan to use.
+7. Choose a provider, model and prompt under **Text Generation**. Choose a speech engine under **TTS Generation** or disable audio.
+8. Leave **General > Update channel** on **Stable (recommended)** unless you are testing. Click **Save**.
 
 If you currently use the original add-on `375742312`, follow the one-time migration below before installing this package.
 
@@ -81,23 +76,29 @@ On profile open the add-on checks the fork's public GitHub releases in the backg
 
 The saved **Update channel** chooses which newer releases are offered. **Stable (recommended)** is the default whenever the preference is missing or invalid, including upgrades. Stable follows newer stable releases. **Beta** is an explicit opt-in for development and testing, and it may be unstable. Beta follows newer beta and stable releases. Updates move only to a newer version.
 
-To change the channel, open Settings, go to **UI Preferences**, choose **Update channel**, and click **Save**. Everyday review should stay on Stable.
+To change the channel, open Settings, go to **General**, choose **Update channel**, and click **Save**. Everyday review should stay on Stable.
 
-Anki asks before downloading. Declining skips repeat reminders for that version. **Tools > AI Language Explainer (tash) > Check for updates…** retries immediately. After checking the download against GitHub's SHA-256 digest and verifying the package identity, the add-on uses Anki's installer. Restart Anki to load the update. You can also install a newer file directly.
+Anki asks before downloading. Declining skips repeat reminders for that version. Choose **Check for updates…** on **General** or in the Tools submenu to retry immediately. Both use the saved channel. After checking the download against GitHub's SHA-256 digest and verifying the package identity, the add-on uses Anki's installer. Restart Anki to load the update. You can also install a newer file directly.
 
 If you installed `2.2.0-beta.1`, that build can receive `2.2.0-beta.2` through its existing update check. After updating and restarting, open Settings and opt into **Beta** if you want later beta builds. Consent is still required before any download.
 
 ## Quick setup
 
-### 1. Basic configuration
-- **Note type:** select your card type (for example "Sentence Mining" or "Vocabulary")
-- **Input fields:** map your target word and sentence fields
-- **Output fields:** set where explanations and audio should be saved
-- **OpenAI API key:** enter your API key for text generation
+### Profiles and prompts
 
-Keep API keys in the add-on settings on your own machine. Do not paste keys into issues, chat, screenshots, or shared log files.
+**General** opens first. When upgrading, your existing setup becomes **Default**. Use **Duplicate** to try a different prompt on the same note type or **New** for a fresh profile. Each profile remembers the note type, mappings, provider, models, prompt, speech options and reviewer visibility. You can rename profiles or delete all but the last one. Switch freely while editing. **Save** commits all profile edits and activates the selected one. **Cancel** discards the edits.
 
-### 2. Audio setup (optional)
+Under **Note & Fields**, click **Add field** for each additional input. For example, map `context` to a field called *Usage Notes* and use `Explain {word} as used in {sentence}. Consider {context}.` Placeholder names are case-sensitive. Use double braces for literal braces. The Text Generation tab shows your available placeholders. Only mapped output fields are written.
+
+### Providers, privacy and cost
+
+**AI Preferences** holds shared keys for OpenAI, Gemini, Claude and ElevenLabs. Changing profiles leaves them alone. Anki stores these keys locally in the add-on configuration. Keep that file and logs private. Generating text sends the rendered prompt with its substituted note content to the selected provider. Cloud speech services receive the text to speak.
+
+**Text Generation** includes offline suggestions. **Fetch models** requests a list with the corresponding key. You can type an exact ID even if it is missing from the list. The shared **Hide higher-cost models** option is on by default and filters suggestions by model family. A saved or typed model can still run and incur charges. This is a hint, not a spending limit. Confirm availability and pricing for your account before batch generation.
+
+See the model catalogs for [OpenAI](https://developers.openai.com/api/docs/models), [Gemini](https://ai.google.dev/gemini-api/docs/models) and [Claude](https://platform.claude.com/docs/en/models/overview). Use a text model compatible with OpenAI Responses or Chat Completions, Gemini generateContent, or Anthropic Messages.
+
+### Audio setup (optional)
 
 #### VoiceVox (free, Japanese-focused)
 1. Download and install [VOICEVOX](https://voicevox.hiroshiba.jp/)
@@ -113,22 +114,17 @@ Keep API keys in the add-on settings on your own machine. Do not paste keys into
 #### ElevenLabs (premium, multilingual)
 1. Create an account at [ElevenLabs](https://elevenlabs.io/)
 2. Get your API key and voice ID
-3. Enter those credentials in the TTS settings
+3. Enter the key in **AI Preferences** and the voice ID in **TTS Generation**
 
 #### OpenAI TTS (premium)
-1. Use the same OpenAI API key as text generation
+1. Enter your OpenAI key in **AI Preferences** even if another provider generates your text
 2. Choose from available voices (alloy, echo, fable, and others)
 3. Adjust the speed between 0.5x and 3x in 0.1x intervals
 
 ## Usage
 
 ### During review
-1. Review the card as usual and show the answer.
-2. Tap **✦ AI explanation ▾** to expand the control, then tap **Generate explanation**.
-3. Wait for text generation and audio synthesis to finish.
-4. New content appears on the card.
-
-Use the chevron to collapse the control again. You can hide the reviewer control entirely in **UI Preferences**.
+Show the answer on a matching note type. Tap **Generate explanation** to start generation. If you want only text or only audio, disable the other option in that profile before reviewing. To hide the control, open **General > UI Preferences**.
 
 ### Batch processing
 1. Open the Anki browser.
@@ -139,7 +135,7 @@ Use the chevron to collapse the control again. You can hide the reviewer control
 ## Requirements
 
 - **Anki Desktop** with Python add-on support. The beta targets modern Anki (25 and later).
-- **OpenAI API key:** with sufficient credits
+- A key with access to your chosen text provider or cloud speech service. Local speech alone requires no cloud key.
 - **Internet connection:** for API calls
 - **TTS engine (optional):** one of the supported engines for audio generation
 - **Kioku (optional):** the compact reviewer control is designed to sit cleanly above Kioku's answer buttons
@@ -152,7 +148,7 @@ Run this from the repository root with Python 3.12 or later.
 python tools/build_addon.py
 ```
 
-This version produces `dist/ai-language-explainer-2.2.0-beta.2.ankiaddon`. The build includes only the runtime files listed in the builder.
+This version produces `dist/ai-language-explainer-2.2.0-beta.3.ankiaddon`. The build includes only the runtime files listed in the builder.
 
 For a new release, set both `version` and `human_version` in `manifest.json` to the same higher version and refresh `mod` with the Unix timestamp. Keep the package ID unchanged. Run the tests and rebuild. Publish a [GitHub release](https://github.com/tash-agentic/ai-language-explainer/releases) with a matching tag such as `v2.2.0-beta.3` or `v2.2.0`, marking betas as prereleases. Attach the generated file without renaming it. The updater skips drafts, missing or differently named assets, and assets without a SHA-256 digest.
 
@@ -166,9 +162,9 @@ python tests/test_repo_invariants.py; python -m unittest discover -s tests
 
 **My cards keep failing to generate. Why?**
 
-- Your OpenAI API key has expired.
-- You ran out of OpenAI API credits.
-- Your prompt is misconfigured. `{sentence}` and `{word}` must both be lowercase. The placeholders are case sensitive. There should be no other `{x}` placeholders in the prompt.
+- Check the active profile, field mappings and model ID. Select distinct input and output fields.
+- Check the selected provider's key, permissions, billing and rate limits.
+- Match each prompt placeholder to a configured input. Use `{word}` and `{sentence}` in lowercase.
 
 **The audio did not generate. Why?**
 
@@ -178,7 +174,7 @@ If you are using ElevenLabs or OpenAI TTS, check that you have an internet conne
 
 **Why do cards fail to generate in bulk after a few cards?**
 
-New OpenAI developer accounts often have a low rate limit for the first few days. Wait a few days and generate a few cards at a time.
+Check your provider's rate limits and remaining credits, then try a smaller batch.
 
 **Anki still asks about the original add-on after I switched.**
 

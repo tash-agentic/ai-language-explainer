@@ -27,104 +27,6 @@ def debug_log(message):
     except Exception as e:
         print(f"Failed to write to debug log: {e}")
 
-# OpenAI API Endpoints
-OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
-
-# OpenAI API
-def process_with_openai(api_key, prompt, model="gpt-4.1"):
-    """
-    Process the prompt with OpenAI's API and return the explanation
-    
-    Parameters:
-    - api_key: OpenAI API key
-    - prompt: The prompt to send to GPT
-    - model: The OpenAI model to use
-    
-    Returns:
-    - str: The explanation from GPT
-    """
-    debug_log("=== PROCESS WITH OPENAI START ===")
-    debug_log(f"Prompt: {prompt}")
-    
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key}"
-    }
-    
-    # Prepare the messages
-    messages = [
-        {"role": "system", "content": "You are a helpful assistant for language learners."},
-        {"role": "user", "content": prompt}
-    ]
-    
-    data = {
-        "model": model,
-        "messages": messages,
-        "temperature": 0.7,
-        "max_tokens": 500
-    }
-    
-    try:
-        debug_log("Sending request to OpenAI API...")
-        response = requests.post(OPENAI_CHAT_URL, headers=headers, json=data, timeout=timeout_seconds)
-        debug_log(f"Response status code: {response.status_code}")
-
-        if response.status_code != 200:
-            error_details = response.text[:500] if response.text else "No error details"
-            debug_log(f"API returned error status: {response.status_code}")
-            debug_log(f"Response text: {error_details}")
-
-            # Try to parse error message from response
-            try:
-                error_json = response.json()
-                if 'error' in error_json:
-                    error_msg = error_json['error'].get('message', error_details)
-                    raise Exception(f"OpenAI API Error (HTTP {response.status_code}): {error_msg}")
-            except (json.JSONDecodeError, KeyError):
-                pass
-
-            raise Exception(f"OpenAI API Error (HTTP {response.status_code}): {error_details}")
-
-        response.raise_for_status()
-
-        try:
-            response_data = response.json()
-            debug_log("Successfully parsed JSON response")
-        except json.JSONDecodeError as e:
-            error_text = response.text[:500] if response.text else "No response text"
-            debug_log(f"Error parsing JSON response: {str(e)}")
-            debug_log(f"Response text: {error_text}")
-            raise Exception(f"Failed to parse OpenAI response: {str(e)}. Response: {error_text}")
-
-        if 'choices' in response_data and len(response_data['choices']) > 0:
-            explanation = response_data['choices'][0]['message']['content']
-            debug_log(f"Received explanation, length: {len(explanation)}")
-            debug_log(f"Explanation first 100 chars: {explanation[:100]}...")
-            debug_log("=== PROCESS WITH OPENAI COMPLETE ===")
-            return explanation
-        else:
-            debug_log("Response missing 'choices' or empty choices array")
-            debug_log(f"Response data: {str(response_data)[:500]}...")
-            raise Exception(f"Invalid OpenAI response: Missing 'choices' in response. Data: {str(response_data)[:200]}")
-    except requests.exceptions.Timeout:
-        debug_log("Timeout while calling OpenAI API")
-        raise Exception(f"OpenAI API timeout after {timeout_seconds} seconds")
-    except requests.exceptions.ConnectionError as e:
-        debug_log(f"Connection error calling OpenAI API: {str(e)}")
-        raise Exception(f"Failed to connect to OpenAI API: {str(e)}")
-    except requests.exceptions.RequestException as e:
-        debug_log(f"Request error calling OpenAI API: {str(e)}")
-        raise Exception(f"OpenAI API request failed: {str(e)}")
-    except Exception as e:
-        # Re-raise our own exceptions, wrap others
-        if "OpenAI API" in str(e) or "Failed to parse" in str(e) or "Invalid OpenAI" in str(e):
-            raise
-        debug_log(f"Unexpected error calling OpenAI API: {str(e)}")
-        debug_log(f"Stack trace: {traceback.format_exc()}")
-        raise Exception(f"Unexpected error calling OpenAI: {str(e)}")
-    finally:
-        debug_log("=== PROCESS WITH OPENAI END ===")
-
 def check_voicevox_running():
     """
     Check if VOICEVOX server is running
@@ -227,10 +129,9 @@ def generate_audio_elevenlabs(api_key, text, voice_id):
             }
         }
         debug_log(f"Sending ElevenLabs request: voice_id={voice_id}, text length={len(text)}")
-        response = requests.post(url, headers=headers, json=payload, timeout=timeout_seconds)
+        response = requests.post(url, headers=headers, json=payload, timeout=timeout_seconds, allow_redirects=False)
         debug_log(f"ElevenLabs status: {response.status_code}")
         if response.status_code != 200:
-            debug_log(f"ElevenLabs error: {response.text[:200]}")
             return None
         # Save audio to media directory
         media_dir = os.path.join(mw.pm.profileFolder(), "collection.media")
@@ -243,7 +144,7 @@ def generate_audio_elevenlabs(api_key, text, voice_id):
         debug_log(f"Written ElevenLabs audio file: {file_path}")
         return file_path
     except Exception as e:
-        debug_log(f"Exception in ElevenLabs TTS: {e}")
+        debug_log(f"Exception in ElevenLabs: {type(e).__name__}")
         return None
     finally:
         debug_log("=== ELEVENLABS AUDIO GENERATION END ===")
@@ -263,10 +164,9 @@ def generate_audio_openai_tts(api_key, text, voice, speed=1.0):
         }
         payload = {"model": "tts-1", "voice": voice, "input": text, "speed": speed}
         debug_log(f"Sending OpenAI TTS request: model=tts-1, voice={voice}, speed={speed}, input length={len(text)}")
-        response = requests.post(url, headers=headers, json=payload, timeout=timeout_seconds)
+        response = requests.post(url, headers=headers, json=payload, timeout=timeout_seconds, allow_redirects=False)
         debug_log(f"OpenAI TTS status: {response.status_code}")
         if response.status_code != 200:
-            debug_log(f"OpenAI TTS error: {response.text[:200]}")
             return None
         # Save audio to media directory
         media_dir = os.path.join(mw.pm.profileFolder(), "collection.media")
@@ -279,7 +179,7 @@ def generate_audio_openai_tts(api_key, text, voice, speed=1.0):
         debug_log(f"Written OpenAI TTS audio file: {file_path}")
         return f"[sound:{filename}]"
     except Exception as e:
-        debug_log(f"Exception in OpenAI TTS: {e}")
+        debug_log(f"Exception in OpenAI TTS: {type(e).__name__}")
         return None
     finally:
         debug_log("=== OPENAI TTS GENERATION END ===")
@@ -551,31 +451,33 @@ def generate_audio_voicevox(text, style_id=None):
         debug_log("=== VOICEVOX AUDIO GENERATION END ===")
 
 # This is the main audio generation dispatcher
-def generate_audio(api_key, text, engine_override=None, style_id_override=None, speaker_id_override=None, save_to_collection_override=None):
+def generate_audio(api_key, text, engine_override=None, style_id_override=None, speaker_id_override=None, save_to_collection_override=None, *, settings=None):
     """
     Dispatch to the selected TTS engine and generate audio.
     Can be overridden for specific cases like sample generation.
     """
-    from . import CONFIG  # import CONFIG here to avoid circular import
-    
-    engine = engine_override if engine_override else CONFIG.get("tts_engine", "VoiceVox")
+    if settings is None:
+        from . import CONFIG
+        settings = CONFIG
+
+    engine = engine_override if engine_override else settings.get("tts_engine", "VoiceVox")
     save_to_collection = save_to_collection_override if save_to_collection_override is not None else True
     
     # Debug log the parameters being used for this call
     debug_log(f"generate_audio called with: engine='{engine}', save_to_collection={save_to_collection}, style_id_override={style_id_override}, text_length={len(text) if text else 0}")
 
     if engine == "ElevenLabs":
-        return generate_audio_elevenlabs(CONFIG.get("elevenlabs_key", ""), text, CONFIG.get("elevenlabs_voice_id", ""))
+        return generate_audio_elevenlabs(settings.get("elevenlabs_key", ""), text, settings.get("elevenlabs_voice_id", ""))
     if engine == "OpenAI TTS":
-        speed = CONFIG.get("openai_tts_speed", 1.0)
-        return generate_audio_openai_tts(api_key, text, CONFIG.get("openai_tts_voice", "alloy"), speed)
+        speed = settings.get("openai_tts_speed", 1.0)
+        return generate_audio_openai_tts(api_key, text, settings.get("openai_tts_voice", "alloy"), speed)
     if engine == "AivisSpeech":
         # Use style_id_override if provided (for samples), else use configured default, else fallback in generate_audio_aivisspeech
-        current_aivis_style_id = style_id_override if style_id_override is not None else CONFIG.get("aivisspeech_style_id")
+        current_aivis_style_id = style_id_override if style_id_override is not None else settings.get("aivisspeech_style_id")
         # The generate_audio_aivisspeech function itself has a fallback if current_aivis_style_id is None
         return generate_audio_aivisspeech(text, style_id=current_aivis_style_id, save_to_collection=save_to_collection)
     if engine == "VoiceVox":
-        current_voicevox_style_id = style_id_override if style_id_override is not None else CONFIG.get("voicevox_style_id")
+        current_voicevox_style_id = style_id_override if style_id_override is not None else settings.get("voicevox_style_id")
         # Preserve compatibility with older callers that still pass speaker_id_override
         if current_voicevox_style_id is None and speaker_id_override is not None:
             current_voicevox_style_id = speaker_id_override

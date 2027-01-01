@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 from typing import Dict, List
@@ -9,49 +10,20 @@ from typing import Dict, List
 from aqt import mw
 
 from .logging import debug_log
+from .profiles import (
+    CONFIG_DEFAULTS,
+    CREDENTIAL_KEYS,
+    apply_key_aliases,
+    ensure_profiles,
+    prepare_config_for_save,
+)
 from .updates import normalize_channel
 
 
 _ADDON_MODULE_NAME: str | None = None
 
 
-CONFIG: Dict[str, object] = {
-    # === Note Configuration ===
-    "note_type": "",
-    "word_field": "",
-    "sentence_field": "",
-    "explanation_field": "",
-    "explanation_audio_field": "",
-
-    # === OpenAI/Text Generation Settings ===
-    "openai_key": "",
-    "openai_model": "gpt-4.1",
-    "gpt_prompt": (
-        "Please write a short explanation of the word '{word}' using the context of "
-        "the original sentence: '{sentence}'. Write an explanation that helps a "
-        "Japanese beginner understand the word and how it is used with this context "
-        "as an example. Explain it in the same way a native would explain it to a "
-        "child. Don't use any English, only use simpler Japanese. Don't write the "
-        "furigana for any of the words in brackets after the word. Don't start with "
-        "stuff like という言葉を簡単に説明するね, just dive straight into explaining after "
-        "starting with the word."
-    ),
-
-    # === TTS/Audio Generation Settings ===
-    "tts_engine": "OpenAI TTS",
-    "elevenlabs_key": "",
-    "elevenlabs_voice_id": "",
-    "openai_tts_voice": "alloy",
-    "openai_tts_speed": 1.0,
-    "aivisspeech_style_id": None,
-    "voicevox_style_id": None,
-
-    # === Feature Toggles & UI Preferences ===
-    "disable_text_generation": False,
-    "disable_audio": False,
-    "hide_button": False,
-    "update_channel": "stable",
-}
+CONFIG: Dict[str, object] = copy.deepcopy(CONFIG_DEFAULTS)
 
 
 def set_addon_module_name(module_name: str) -> None:
@@ -79,47 +51,36 @@ def installed_version() -> str:
         return "Unknown"
 
 
+def _as_dict(value: object) -> dict:
+    return copy.deepcopy(value) if isinstance(value, dict) else {}
+
+
 def load_config() -> None:
-    """Load configuration from meta.json and the Anki add-on config store."""
-
-    # Anki's getConfig() can return None for add-ons without a config.json.
-    defaults = mw.addonManager.addonMeta(_module_name()).get("config") or {}
-    user = mw.addonManager.getConfig(_module_name()) or {}
-
-    rename_map = {
-        "explaination_field": "explanation_field",
-        "explaination_audio_field": "explanation_audio_field",
-        "elevenlabs_api_key": "elevenlabs_key",
-        "voicevox_default_speaker_id": "voicevox_style_id",
-    }
-    for old_key, new_key in rename_map.items():
-        if old_key in user and new_key not in user:
-            user[new_key] = user.pop(old_key)
-
-    for key, default_value in defaults.items():
-        if key in user:
-            if isinstance(default_value, str):
-                CONFIG[key] = user[key] if user[key] else default_value
-            else:
-                CONFIG[key] = user[key]
-        else:
-            CONFIG[key] = default_value
-
+    """Read both Anki stores without mutating disk or retaining stale profiles."""
+    manager = mw.addonManager
+    # getConfig() can return None when the add-on has no config.json.
+    metadata = apply_key_aliases(_as_dict(manager.addonMeta(_module_name()).get("config")))
+    user = apply_key_aliases(_as_dict(manager.getConfig(_module_name())))
+    merged = copy.deepcopy(CONFIG_DEFAULTS)
+    merged.update(metadata)
     for key, value in user.items():
-        if key not in defaults:
-            CONFIG[key] = value
+        if key in CREDENTIAL_KEYS and (not isinstance(value, str) or not value.strip()):
+            continue
+        merged[key] = value
 
-    # Re-read the preference on every open, even when it has been removed.
-    CONFIG["update_channel"] = normalize_channel(
-        user.get("update_channel", defaults.get("update_channel"))
-    )
-
+    merged["update_channel"] = normalize_channel(merged.get("update_channel"))
+    if not isinstance(merged.get("hide_expensive_models"), bool):
+        merged["hide_expensive_models"] = True
+    ensure_profiles(merged)
+    CONFIG.clear()
+    CONFIG.update(merged)
     debug_log("Add-on configuration merged")
 
 
 def save_config() -> None:
     """Persist CONFIG to Anki's add-on manager."""
 
+    prepare_config_for_save(CONFIG)
     mw.addonManager.writeConfig(_module_name(), CONFIG)
 
 

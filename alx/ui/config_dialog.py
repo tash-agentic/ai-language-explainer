@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import os
 import requests
 
@@ -15,6 +16,7 @@ from aqt.qt import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QInputDialog,
     QMessageBox,
     QPushButton,
     QSlider,
@@ -30,13 +32,15 @@ from aqt.utils import qconnect
 
 from ..config import (
     CONFIG,
-    get_fields_for_note_type,
-    get_note_types,
     installed_version,
     load_config,
     save_config,
 )
 from ..logging import debug_log
+from ..profiles import profile_values, validate_profile_name
+from ..updates import manual_update_action
+from .ai_settings import AISettings, ModelPicker, hint
+from .note_fields import NoteFields
 from ...api_handler import (
     generate_audio as backend_generate_audio,
     check_aivisspeech_running,
@@ -49,7 +53,7 @@ class ConfigDialog(QDialog):
     def __init__(self, parent=None):
         super(ConfigDialog, self).__init__(parent)
         self.setWindowTitle("AI Language Explainer Settings")
-        self.setMinimumWidth(500) # Set a minimum width for the dialog
+        self.resize(660, 590)
         self.setup_ui()
         self.load_settings()
 
@@ -61,58 +65,31 @@ class ConfigDialog(QDialog):
         self.installed_version_label.setTextFormat(Qt.TextFormat.PlainText)
         main_layout.addWidget(self.installed_version_label)
 
-        tab_widget = QTabWidget()
+        self.tabs = tab_widget = QTabWidget()
         main_layout.addWidget(tab_widget)
 
-        # Tab 1: Note & Field Configuration
-        note_field_tab = QWidget()
-        layout = QVBoxLayout(note_field_tab) # Use 'layout' for this tab's content
-
-        layout.addWidget(QLabel("<b>Note & Field Configuration</b>"))
-         
-        # Note Type selection
-        note_type_layout = QHBoxLayout()
-        note_type_layout.addWidget(QLabel("Note Type:"))
-        self.note_type_combo = QComboBox()
-        self.note_type_combo.addItems(get_note_types())
-        qconnect(self.note_type_combo.currentIndexChanged, self.update_field_combos)
-        note_type_layout.addWidget(self.note_type_combo)
-        layout.addLayout(note_type_layout)
-
-        # Field selection combos
-        layout.addWidget(QLabel("<b>Input Fields</b>")) # Added heading
-        word_field_layout = QHBoxLayout()
-        word_field_layout.addWidget(QLabel("Word Field: {word}"))
-        self.word_field_combo = QComboBox()
-        word_field_layout.addWidget(self.word_field_combo)
-        layout.addLayout(word_field_layout)
-        sentence_field_layout = QHBoxLayout()
-        sentence_field_layout.addWidget(QLabel("Sentence Field: {sentence}"))
-        self.sentence_field_combo = QComboBox()
-        sentence_field_layout.addWidget(self.sentence_field_combo)
-        layout.addLayout(sentence_field_layout)
-        
-        layout.addWidget(QLabel("<b>Output Fields</b>")) # Added heading
-        explanation_field_layout = QHBoxLayout()
-        explanation_field_layout.addWidget(QLabel("Explanation Field:"))
-        self.explanation_field_combo = QComboBox()
-        explanation_field_layout.addWidget(self.explanation_field_combo)
-        layout.addLayout(explanation_field_layout)
-        audio_field_layout = QHBoxLayout()
-        audio_field_layout.addWidget(QLabel("Explanation Audio Field:"))
-        self.explanation_audio_field_combo = QComboBox()
-        audio_field_layout.addWidget(self.explanation_audio_field_combo)
-        layout.addLayout(audio_field_layout)
-        # Verification label for field selection
-        self.field_verification_label = QLabel()
-        layout.addWidget(self.field_verification_label)
-        layout.addStretch() # Add stretch to push content to the top
-        tab_widget.addTab(note_field_tab, "Note & Fields")
-
-        # Tab 2: UI Preferences
-        ui_prefs_tab = QWidget()
-        layout = QVBoxLayout(ui_prefs_tab) # Reuse 'layout' for this tab's content
-
+        general = QWidget()
+        layout = QVBoxLayout(general)
+        layout.addWidget(QLabel("<b>Profile</b>"))
+        self.profile_combo = QComboBox()
+        self.profile_combo.setAccessibleName("Active profile")
+        self.profile_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        layout.addWidget(self.profile_combo)
+        qconnect(self.profile_combo.currentTextChanged, self.switch_profile)
+        actions = QHBoxLayout()
+        for operation in ("New", "Duplicate", "Rename"):
+            button = QPushButton(operation)
+            qconnect(button.clicked, lambda checked=False, op=operation: self.edit_profile(op))
+            actions.addWidget(button)
+        self.delete_button = QPushButton("Delete")
+        qconnect(self.delete_button.clicked, self.delete_profile)
+        actions.addWidget(self.delete_button)
+        layout.addLayout(actions)
+        layout.addWidget(hint(
+            "Each profile keeps its own fields, model, prompt, voice and review preferences. "
+            "Save applies all edits and activates the selected profile. API keys and updates are shared."
+        ))
+        layout.addSpacing(12)
         layout.addWidget(QLabel("<b>UI Preferences</b>"))
         
         # Checkbox for hiding the button
@@ -129,6 +106,13 @@ class ConfigDialog(QDialog):
         self.update_channel_combo.addItem("Beta", "beta")
         update_channel_layout.addWidget(self.update_channel_combo)
         update_channel_layout.addStretch()
+        self.check_button = QPushButton("Check for updates…")
+        action = manual_update_action()
+        self.check_button.setEnabled(bool(action and action.isEnabled()))
+        if action:
+            qconnect(action.enabledChanged, self.check_button.setEnabled)
+            qconnect(self.check_button.clicked, self.check_updates)
+        update_channel_layout.addWidget(self.check_button)
         layout.addLayout(update_channel_layout)
 
         self.update_channel_warning = QLabel(
@@ -139,10 +123,19 @@ class ConfigDialog(QDialog):
         self.update_channel_combo.setAccessibleDescription(self.update_channel_warning.text())
         layout.addWidget(self.update_channel_warning)
         layout.addStretch() # Add stretch
-        tab_widget.addTab(ui_prefs_tab, "UI Preferences")
-        
-        # Tab 3: Text Generation
-        text_gen_tab = QWidget()
+        tab_widget.addTab(general, "General")
+        self.prompt_hint = hint("")
+        self.prompt_hint.setTextFormat(Qt.TextFormat.PlainText)
+        self.prompt_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.prompt_hint.setMaximumHeight(65)
+        self.note_fields = NoteFields(self.prompt_hint)
+        tab_widget.addTab(self.note_fields, "Note && Fields")
+        self.ai = AISettings()
+        self.openai_key = self.ai.keys["openai_key"]
+        self.elevenlabs_key_input = self.ai.keys["elevenlabs_key"]
+        tab_widget.addTab(self.ai, "AI Preferences")
+
+        self.text_tab = text_gen_tab = QWidget()
         layout = QVBoxLayout(text_gen_tab) # Reuse 'layout' for this tab's content
 
         layout.addWidget(QLabel("<b>Text Generation</b>"))
@@ -157,55 +150,18 @@ class ConfigDialog(QDialog):
         text_gen_layout = QVBoxLayout(self.text_generation_settings_widget)
         text_gen_layout.setContentsMargins(0, 0, 0, 0)
         
-        text_key_layout = QHBoxLayout()
-        text_key_layout.addWidget(QLabel("OpenAI API Key:"))
-        self.openai_key = QLineEdit()
-        self.openai_key.setEchoMode(QLineEdit.EchoMode.Password)
-        text_key_layout.addWidget(self.openai_key)
-        self.text_key_validate_btn = QPushButton("Validate Key")
-        qconnect(self.text_key_validate_btn.clicked, self.validate_openai_key)
-        text_key_layout.addWidget(self.text_key_validate_btn)
-        text_gen_layout.addLayout(text_key_layout)
-        
-        # Model selection dropdown
-        model_layout = QHBoxLayout()
-        model_layout.addWidget(QLabel("Model:"))
-        self.model_dropdown = QComboBox()
-        self.model_dropdown.addItems([
-            "gpt-4.1",
-            "gpt-4.1-mini",
-            "gpt-4.1-nano", 
-            "gpt-4o",
-            "gpt-4o-mini",
-            "gpt-3.5-turbo"
-        ])
-        self.model_dropdown.setCurrentText("gpt-4.1")
-        model_layout.addWidget(self.model_dropdown)
-        model_layout.addStretch()
-        text_gen_layout.addLayout(model_layout)
-        
-        # Model recommendation text
-        model_recommendation = QLabel("gpt-4.1 is recommended as it obeys the prompt well and is reasonably cheap.")
-        model_recommendation.setStyleSheet("font-size: 11px; color: #666; font-style: italic; margin-top: 2px;")
-        model_recommendation.setWordWrap(True)
-        text_gen_layout.addWidget(model_recommendation)
-        text_gen_layout.addWidget(QLabel("Prompt:"))
-        
-        # Add reminder text above prompt box
-        prompt_reminder = QLabel("Remember that {sentence} and {word} should be lowercase placeholders. It's case sensitive. There should be no other {x} in your prompt.")
-        prompt_reminder.setStyleSheet("font-size: 11px; color: #666; font-style: italic; margin-top: 2px;")
-        prompt_reminder.setWordWrap(True)
-        text_gen_layout.addWidget(prompt_reminder)
-        
+        self.picker = ModelPicker(self.ai)
+        text_gen_layout.addWidget(self.picker)
+        text_gen_layout.addWidget(QLabel("<b>Prompt</b>"))
+        text_gen_layout.addWidget(self.prompt_hint)
         self.gpt_prompt_input = QTextEdit()
-        self.gpt_prompt_input.setFixedHeight(150) # Increased height
+        self.gpt_prompt_input.setMinimumHeight(150)
         text_gen_layout.addWidget(self.gpt_prompt_input)
         
         layout.addWidget(self.text_generation_settings_widget)
-        layout.addStretch() # Add stretch
         tab_widget.addTab(text_gen_tab, "Text Generation")
 
-        # Tab 4: TTS Generation
+        # TTS Generation
         tts_gen_tab = QWidget()
         layout = QVBoxLayout(tts_gen_tab) # Reuse 'layout' for this tab's content
 
@@ -257,12 +213,8 @@ class ConfigDialog(QDialog):
         self.panel_elevenlabs = QWidget()
         pel = QVBoxLayout(self.panel_elevenlabs)
         pel.setContentsMargins(0,0,0,0)
-        # API Key input and validation
         eleven_key_layout = QHBoxLayout()
-        eleven_key_layout.addWidget(QLabel("ElevenLabs API Key:"))
-        self.elevenlabs_key_input = QLineEdit()
-        self.elevenlabs_key_input.setEchoMode(QLineEdit.EchoMode.Password)
-        eleven_key_layout.addWidget(self.elevenlabs_key_input)
+        eleven_key_layout.addWidget(QLabel("Manage the ElevenLabs key in AI Preferences."))
         self.elevenlabs_validate_btn = QPushButton("Validate Key")
         qconnect(self.elevenlabs_validate_btn.clicked, self.validate_elevenlabs_key)
         eleven_key_layout.addWidget(self.elevenlabs_validate_btn)
@@ -358,6 +310,8 @@ class ConfigDialog(QDialog):
         layout.addStretch() # Add stretch
         tab_widget.addTab(tts_gen_tab, "TTS Generation")
 
+        tab_widget.setCurrentIndex(0)
+
         # Buttons (common to all tabs, so placed outside the tab_widget)
         button_layout = QHBoxLayout()
         save_button = QPushButton("Save")
@@ -366,130 +320,136 @@ class ConfigDialog(QDialog):
         qconnect(cancel_button.clicked, self.reject)
         button_layout.addWidget(save_button)
         button_layout.addWidget(cancel_button)
-        main_layout.addLayout(button_layout) # Add buttons to the main_layout
-
-    def update_field_combos(self):
-        note_type = self.note_type_combo.currentText()
-        fields = get_fields_for_note_type(note_type)
-        
-        # Clear and update all field comboboxes
-        for combo in [self.word_field_combo, self.sentence_field_combo,
-                      self.explanation_field_combo, self.explanation_audio_field_combo]:
-            current_text = combo.currentText()
-            combo.clear()
-            combo.addItems(fields)
-        
-        # Verify if selected fields exist in the note type
-        self.verify_fields()
-
-    def verify_fields(self):
-        """Verify if the selected fields exist in the note type and show warnings if not"""
-        note_type = self.note_type_combo.currentText()
-        fields = get_fields_for_note_type(note_type)
-        
-        missing_fields = []
-        
-        # Check audio field specifically since it's critical for audio generation
-        audio_field = self.explanation_audio_field_combo.currentText()
-        if audio_field and audio_field not in fields:
-            missing_fields.append(f"'{audio_field}' (audio)")
-        
-        if missing_fields:
-            warning = f"Warning: The following fields are not in the note type '{note_type}':<br>"
-            warning += "<br>".join(missing_fields)
-            warning += "<br><br>You may need to add these fields to your note type or select different fields."
-            self.field_verification_label.setText(warning)
-        else:
-            self.field_verification_label.setText("")
+        main_layout.addLayout(button_layout)
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
 
     def load_settings(self):
         load_config()
         self.installed_version_label.setText(f"Installed version: {installed_version()}")
-        
-        # Set note type selection: use configured value or default to first available
-        note_types = get_note_types()
-        if CONFIG["note_type"] in note_types:
-            self.note_type_combo.setCurrentText(CONFIG["note_type"])
-        else:
-            if note_types:
-                self.note_type_combo.setCurrentIndex(0)
-                CONFIG["note_type"] = note_types[0]
-        # Update field combos based on selected note type
-        self.update_field_combos()
-        
-        # Set field values
-        field_combos = {
-            "word_field": self.word_field_combo,
-            "sentence_field": self.sentence_field_combo,
-            "explanation_field": self.explanation_field_combo,
-            "explanation_audio_field": self.explanation_audio_field_combo
-        }
-        
-        for field_name, combo in field_combos.items():
-            if CONFIG[field_name] and CONFIG[field_name] in [combo.itemText(i) for i in range(combo.count())]:
-                combo.setCurrentText(CONFIG[field_name])
-        
-        # Load Text Generation settings
-        self.openai_key.setText(CONFIG["openai_key"])
-        self.model_dropdown.setCurrentText(CONFIG["openai_model"])
-        self.gpt_prompt_input.setPlainText(CONFIG["gpt_prompt"])
-        
-        # Load TTS settings
-        self.tts_engine_combo.setCurrentText(CONFIG["tts_engine"])
-        self.elevenlabs_key_input.setText(CONFIG["elevenlabs_key"])
-        self.elevenlabs_voice_id_input.setText(CONFIG["elevenlabs_voice_id"])
-        self.openai_tts_combo.setCurrentText(CONFIG["openai_tts_voice"])
-        
-        # Load OpenAI TTS speed setting
-        speed_value = CONFIG.get("openai_tts_speed", 1.0)
-        self.openai_tts_speed_slider.setValue(int(speed_value * 100))
-        self.update_speed_label()  # Update the label to show current value
-        
-        self.aivisspeech_style_id = CONFIG.get("aivisspeech_style_id")
-        self.voicevox_style_id = CONFIG.get("voicevox_style_id")
+        self.ai.load(CONFIG)
+        self.update_channel_combo.setCurrentIndex(self.update_channel_combo.findData(CONFIG["update_channel"]))
+        self.profiles = deepcopy(CONFIG["profiles"])
+        self.show_profile(CONFIG["active_profile"])
 
-        # Load UI preference settings
-        self.disable_audio_checkbox.setChecked(CONFIG.get("disable_audio", False))
-        self.hide_button_checkbox.setChecked(CONFIG.get("hide_button", False))
-        self.disable_text_generation_checkbox.setChecked(CONFIG.get("disable_text_generation", False))
-        update_channel = CONFIG.get("update_channel", "stable")
-        channel_index = self.update_channel_combo.findData(update_channel)
-        if channel_index < 0:
-            channel_index = self.update_channel_combo.findData("stable")
-        self.update_channel_combo.setCurrentIndex(channel_index)
-        
+    def show_profile(self, name):
+        self.active = name
+        self.profile_combo.blockSignals(True)
+        self.profile_combo.clear()
+        self.profile_combo.addItems(list(self.profiles))
+        self.profile_combo.setCurrentText(name)
+        self.profile_combo.blockSignals(False)
+        self.delete_button.setEnabled(len(self.profiles) > 1)
+        self.setWindowTitle(f"AI Language Explainer Settings — {name}")
+        values = self.profiles[name]
+        self.note_fields.load(values)
+        self.picker.load(values)
+        self.gpt_prompt_input.setPlainText(values["gpt_prompt"])
+        self.tts_engine_combo.setCurrentText(values["tts_engine"])
+        self.elevenlabs_voice_id_input.setText(values["elevenlabs_voice_id"])
+        self.openai_tts_combo.setCurrentText(values["openai_tts_voice"])
+        self.openai_tts_speed_slider.setValue(round(values["openai_tts_speed"] * 100))
+        self.update_speed_label()
+        self.aivisspeech_style_id = values["aivisspeech_style_id"]
+        self.voicevox_style_id = values["voicevox_style_id"]
+        self.aivisspeech_voices_table.setRowCount(0)
+        self.voicevox_voices_table.setRowCount(0)
+        self.disable_audio_checkbox.setChecked(values["disable_audio"])
+        self.hide_button_checkbox.setChecked(values["hide_button"])
+        self.disable_text_generation_checkbox.setChecked(values["disable_text_generation"])
         self.update_tts_panels()
         self.update_text_generation_panels()
 
+    def capture_profile(self):
+        try:
+            fields = self.note_fields.values()
+        except ValueError as exc:
+            self.tabs.setCurrentWidget(self.note_fields)
+            QMessageBox.warning(self, "Check input fields", str(exc))
+            return False
+        if not self.picker.model.currentText().strip() and not self.disable_text_generation_checkbox.isChecked():
+            self.tabs.setCurrentWidget(self.text_tab)
+            QMessageBox.warning(self, "Missing model", "Choose a model or type its ID.")
+            return False
+        self.profiles[self.active].update({
+            **fields,
+            **self.picker.values(),
+            "gpt_prompt": self.gpt_prompt_input.toPlainText(),
+            "tts_engine": self.tts_engine_combo.currentText(),
+            "elevenlabs_voice_id": self.elevenlabs_voice_id_input.text(),
+            "openai_tts_voice": self.openai_tts_combo.currentText(),
+            "openai_tts_speed": self.openai_tts_speed_slider.value() / 100.0,
+            "aivisspeech_style_id": self.aivisspeech_style_id,
+            "voicevox_style_id": self.voicevox_style_id,
+            "disable_audio": self.disable_audio_checkbox.isChecked(),
+            "hide_button": self.hide_button_checkbox.isChecked(),
+            "disable_text_generation": self.disable_text_generation_checkbox.isChecked(),
+        })
+        return True
+
+    def switch_profile(self, name):
+        if name == self.active:
+            return
+        if self.capture_profile():
+            self.show_profile(name)
+        else:
+            self.profile_combo.setCurrentText(self.active)
+
+    def edit_profile(self, operation):
+        if not self.capture_profile():
+            return
+        initial = self.active if operation == "Rename" else ""
+        name, accepted = QInputDialog.getText(self, operation + " profile", "Profile name", text=initial)
+        if not accepted:
+            return
+        try:
+            name = validate_profile_name(
+                name, self.profiles, current_name=self.active if operation == "Rename" else None
+            )
+        except ValueError as error:
+            QMessageBox.warning(self, "Profile name", str(error))
+            return
+        if operation == "Rename":
+            self.profiles = {name if n == self.active else n: v for n, v in self.profiles.items()}
+        elif operation == "Duplicate":
+            self.profiles[name] = deepcopy(self.profiles[self.active])
+        else:
+            self.profiles[name] = profile_values({})
+        self.show_profile(name)
+
+    def delete_profile(self):
+        if len(self.profiles) <= 1:
+            return
+        if QMessageBox.question(self, "Delete profile", f"Delete “{self.active}” when you save?") == QMessageBox.StandardButton.Yes:
+            del self.profiles[self.active]
+            self.show_profile(next(iter(self.profiles)))
+
     def save_and_close(self):
-        # Update config with dialog values
-        CONFIG["note_type"] = self.note_type_combo.currentText()
-        CONFIG["word_field"] = self.word_field_combo.currentText()
-        CONFIG["sentence_field"] = self.sentence_field_combo.currentText()
-        CONFIG["explanation_field"] = self.explanation_field_combo.currentText()
-        CONFIG["explanation_audio_field"] = self.explanation_audio_field_combo.currentText()
-
-        # Save Text Generation settings
-        CONFIG["openai_key"] = self.openai_key.text()
-        CONFIG["openai_model"] = self.model_dropdown.currentText()
-        CONFIG["gpt_prompt"] = self.gpt_prompt_input.toPlainText()
-
-        # Save TTS settings
-        CONFIG["tts_engine"] = self.tts_engine_combo.currentText()
-        CONFIG["elevenlabs_key"] = self.elevenlabs_key_input.text()
-        CONFIG["elevenlabs_voice_id"] = self.elevenlabs_voice_id_input.text()
-        CONFIG["openai_tts_voice"] = self.openai_tts_combo.currentText()
-        CONFIG["openai_tts_speed"] = self.openai_tts_speed_slider.value() / 100.0
-
-        # Save UI preference settings
-        CONFIG["disable_audio"] = self.disable_audio_checkbox.isChecked()
-        CONFIG["hide_button"] = self.hide_button_checkbox.isChecked()
-        CONFIG["disable_text_generation"] = self.disable_text_generation_checkbox.isChecked()
-        CONFIG["update_channel"] = self.update_channel_combo.currentData() or "stable"
-        
-        # Save to disk
+        if not self.capture_profile():
+            return
+        changes = self.ai.changes()
+        if any(not value and CONFIG.get(key) for key, value in changes.items()):
+            if QMessageBox.question(self, "Clear saved credentials",
+                    "Clear the API keys you emptied for all profiles?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                return
+        CONFIG.update({
+            **self.profiles[self.active],
+            **changes,
+            "profiles": self.profiles,
+            "active_profile": self.active,
+            "hide_expensive_models": self.ai.hide_expensive.isChecked(),
+            "update_channel": self.update_channel_combo.currentData(),
+        })
         save_config()
         self.accept()
+
+    def check_updates(self):
+        if self.update_channel_combo.currentData() != CONFIG["update_channel"]:
+            QMessageBox.information(self, "Unsaved channel", "Save your new update channel before checking for updates.")
+            return
+        manual_update_action().trigger()
 
     def update_text_generation_panels(self):
         """Hide/show text generation settings based on disable_text_generation checkbox"""
@@ -531,11 +491,12 @@ class ConfigDialog(QDialog):
             QMessageBox.warning(self, "Missing Key", "Please enter your ElevenLabs API key.")
             return
         try:
-            r = requests.get("https://api.elevenlabs.io/v2/voices", headers={"xi-api-key": key}, timeout=10)
-            r.raise_for_status()
+            r = requests.get("https://api.elevenlabs.io/v2/voices", headers={"xi-api-key": key}, timeout=10, allow_redirects=False)
+            if r.status_code != 200:
+                raise ValueError("Key validation failed")
             QMessageBox.information(self, "Key Valid", "ElevenLabs API key is valid.")
-        except Exception as e:
-            QMessageBox.critical(self, "Validation Failed", f"Key validation failed: {e}")
+        except (requests.RequestException, ValueError):
+            QMessageBox.critical(self, "Validation Failed", "Check the key, permissions and connection.")
 
     def validate_openai_key(self):
         # Simple check for OpenAI key validity
@@ -545,16 +506,15 @@ class ConfigDialog(QDialog):
             return
         try:
             h = {"Authorization": f"Bearer {key}"}
-            r = requests.get("https://api.openai.com/v1/models", headers=h, timeout=10)
-            r.raise_for_status()
+            r = requests.get("https://api.openai.com/v1/models", headers=h, timeout=10, allow_redirects=False)
+            if r.status_code != 200:
+                raise ValueError("Key validation failed")
             QMessageBox.information(self, "Key Valid", "OpenAI API key is valid.")
-        except Exception as e:
-            QMessageBox.critical(self, "Validation Failed", f"Key validation failed: {e}")
+        except (requests.RequestException, ValueError):
+            QMessageBox.critical(self, "Validation Failed", "Check the key, permissions and connection.")
 
     def test_voicevox_connection(self):
         """Test the connection to VOICEVOX and show detailed results"""
-        # Ensure latest engine selection is used
-        CONFIG["tts_engine"] = self.tts_engine_combo.currentText()
         try:
             # Try to connect to VOICEVOX with more detailed diagnostics
             is_running = check_voicevox_running()
@@ -562,7 +522,7 @@ class ConfigDialog(QDialog):
             if is_running:
                 # Try to generate a very small test audio to confirm full functionality
                 test_text = "テスト"
-                test_result = backend_generate_audio("", test_text)
+                test_result = backend_generate_audio("", test_text, engine_override="VoiceVox", style_id_override=self.voicevox_style_id)
                 
                 if test_result:
                     # Success! Show confirmation message with path to audio file
@@ -597,8 +557,6 @@ class ConfigDialog(QDialog):
 
     def test_aivisspeech_connection(self):
         """Test the connection to AivisSpeech and show detailed results"""
-        # Ensure latest engine selection is used
-        CONFIG["tts_engine"] = self.tts_engine_combo.currentText()
         try:
             # Directly use the imported function
             is_running = check_aivisspeech_running(base_url="http://127.0.0.1:10101")
@@ -649,7 +607,7 @@ class ConfigDialog(QDialog):
             self.aivisspeech_voices_table.setCellWidget(i, 3, default_btn)
 
         # Highlight currently selected default voice if it exists
-        current_default_id = CONFIG.get("aivisspeech_style_id")
+        current_default_id = self.aivisspeech_style_id
         if current_default_id is not None:
             for i in range(self.aivisspeech_voices_table.rowCount()):
                 button_widget = self.aivisspeech_voices_table.cellWidget(i, 3)
@@ -735,7 +693,7 @@ class ConfigDialog(QDialog):
             self.voicevox_voices_table.setCellWidget(row, 3, default_btn)
 
         # Highlight existing default style
-        current = CONFIG.get("voicevox_style_id")
+        current = self.voicevox_style_id
         if current is not None:
             for r in range(self.voicevox_voices_table.rowCount()):
                 btn = self.voicevox_voices_table.cellWidget(r, 3)
@@ -785,8 +743,7 @@ class ConfigDialog(QDialog):
             debug_log("Failed to generate VoiceVox sample.")
 
     def set_aivisspeech_default_style(self, style_id):
-        self.selected_aivisspeech_style_id = style_id
-        CONFIG["aivisspeech_style_id"] = style_id # Also update live CONFIG
+        self.aivisspeech_style_id = style_id
         QMessageBox.information(self, "Default Voice Set", f"AivisSpeech voice style ID {style_id} has been set as the default for new generations.")
         # Re-highlight or update UI
         self.aivisspeech_voices_table.clearSelection()
@@ -799,7 +756,7 @@ class ConfigDialog(QDialog):
         debug_log(f"AivisSpeech default style ID set to: {style_id}")
 
     def set_voicevox_default_style(self, style_id):
-        CONFIG["voicevox_style_id"] = style_id
+        self.voicevox_style_id = style_id
         QMessageBox.information(self, "Default Style Set",
                                 f"VoiceVox style ID {style_id} has been set as the default.")
         self.voicevox_voices_table.clearSelection()

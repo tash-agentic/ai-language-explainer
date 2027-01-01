@@ -19,6 +19,12 @@ RELEASES = f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=100"
 MAX_BYTES = 8 * 1024 * 1024
 VERSION = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-beta\.([0-9]+))?")
 CHANNELS = ("stable", "beta")
+_manual_action = None
+
+
+def manual_update_action():
+    """Share one in-flight check and install state with the settings dialog."""
+    return _manual_action
 
 
 @dataclass(frozen=True)
@@ -131,6 +137,7 @@ def download(release: Release) -> io.BytesIO:
 
 def setup_updates(menu) -> None:
     """Keep network I/O off the UI thread and installation on Anki's main thread."""
+    global _manual_action
     from aqt import gui_hooks, mw
     from aqt.addons import InstallOk
     from aqt.qt import QAction
@@ -141,6 +148,7 @@ def setup_updates(menu) -> None:
         return  # Never self-update a development checkout or a renamed installation.
 
     manual = QAction("Check for updates…", mw)
+    _manual_action = manual
     menu.addAction(manual)
 
     def save_state(**values):
