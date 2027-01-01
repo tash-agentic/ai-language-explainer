@@ -7,7 +7,8 @@ from aqt.qt import (
 )
 from aqt.utils import qconnect
 
-from ..models import MODELS, PROVIDERS, higher_cost, suggestions
+from ..models import PROVIDERS, higher_cost, suggestions
+from ..profiles import PROFILE_DEFAULTS
 from ..providers import list_models
 
 
@@ -91,7 +92,7 @@ class ModelPicker(QWidget):
         qconnect(ai.hide_expensive.toggled, self.refill)
 
     def load(self, values):
-        self.models = {p: values.get(p + "_model") or MODELS[p][0] for p in PROVIDERS}
+        self.models = {p: values.get(p + "_model") or PROFILE_DEFAULTS[p + "_model"] for p in PROVIDERS}
         self.current = values.get("text_provider", "openai")
         if self.current not in PROVIDERS:
             self.current = "openai"
@@ -141,16 +142,26 @@ class ModelPicker(QWidget):
         self.refresh.setText("Fetching…")
 
         def done(future):
+            # The picker can be on a hidden tab, or its dialog already closed.
+            try:
+                if not self.window().isVisible():
+                    return
+            except RuntimeError:
+                # Qt has already destroyed the dialog.
+                return
             self.refresh.setEnabled(True)
             self.refresh.setText("Fetch models")
-            if not self.isVisible() or provider != self.current or self.ai.keys[provider + "_key"].text().strip() != key:
+            if self.ai.keys[provider + "_key"].text().strip() != key:
                 return
             try:
                 names = future.result()
             except (ValueError, RuntimeError, OSError):
-                QMessageBox.warning(self, "Models unavailable", "Check the provider key, network and model-list permissions.")
+                if provider == self.current:
+                    QMessageBox.warning(self, "Models unavailable", "Check the provider key, network and model-list permissions.")
                 return
             self.fetched[provider] = names
+            if provider != self.current:
+                return
             self.refill()
             if not names:
                 self.message.setText("No text models returned. You can still enter a model ID.")

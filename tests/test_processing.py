@@ -287,6 +287,23 @@ class ProcessingTests(unittest.TestCase):
         self.assertEqual(note["Audio"], "[sound:clip.mp3]")
         self.assertEqual(self.generate_audio.call_args.args[0], "")
 
+    def test_legacy_text_only_profile_with_matching_unused_audio_target(self):
+        self.processing.CONFIG.update(disable_audio=True, explanation_audio_field="Explanation")
+        note = self._note()
+        ok, message = self.processing.process_note(note, True, True, False, False)
+        self.assertTrue(ok, message)
+        self.assertEqual(note["Explanation"], "generated explanation")
+        self.generate_audio.assert_not_called()
+
+    def test_legacy_audio_only_profile_never_reads_sound_tag_as_text(self):
+        self.processing.CONFIG.update(disable_text_generation=True, explanation_field="Audio")
+        note = self._note(Audio="[sound:old.mp3]")
+        ok, message = self.processing.process_note(note, False, True, False, True)
+        self.assertTrue(ok, message)
+        self.assertEqual(self.generate_audio.call_args.args[1], note["Word"])
+        self.assertEqual(note["Audio"], "[sound:clip.mp3]")
+        self.generate_text.assert_not_called()
+
     def test_invalid_destinations_block_generation_before_charging(self):
         for target in ("", "Missing", "Word", "Sentence", "Audio", "Context"):
             with self.subTest(target=target):

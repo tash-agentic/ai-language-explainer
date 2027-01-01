@@ -125,7 +125,14 @@ class NoteFields(QWidget):
             combo.clear()
         self.change_type()
         for key, combo in self.fields.items():
-            select(combo, values.get(key))
+            # Named defaults are useful for a new mapping, but a saved blank
+            # output must stay blank when reopening or switching profiles.
+            if values.get("note_type") and values.get(key) == "" and key in (
+                "explanation_field", "explanation_audio_field"
+            ):
+                combo.setCurrentIndex(0)
+            else:
+                select(combo, values.get(key))
         for extra in values.get("extra_fields", []):
             self.add_field(extra["alias"], extra["field"])
         self.update_hint()

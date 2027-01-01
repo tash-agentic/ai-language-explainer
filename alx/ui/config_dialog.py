@@ -336,7 +336,7 @@ class ConfigDialog(QDialog):
         self.active = name
         self.profile_combo.blockSignals(True)
         self.profile_combo.clear()
-        self.profile_combo.addItems(self.profiles)
+        self.profile_combo.addItems(list(self.profiles))
         self.profile_combo.setCurrentText(name)
         self.profile_combo.blockSignals(False)
         self.delete_button.setEnabled(len(self.profiles) > 1)

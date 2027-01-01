@@ -234,7 +234,7 @@ def process_note_debug(note, generate_text, generate_audio, override_text, overr
                 continue
             if not target or target not in note:
                 return False, f"Choose an existing {label} output field in Note & Fields."
-            if target in inputs or text_target == audio_target:
+            if target in inputs or (text_allowed and audio_allowed and text_target == audio_target):
                 return False, "Choose separate input and output fields in Note & Fields."
 
         cred_error = missing_credentials_message(
@@ -275,7 +275,7 @@ def process_note_debug(note, generate_text, generate_audio, override_text, overr
         else:
             debug_log("Text generation not needed - using existing content for audio generation")
             # Use existing explanation for audio generation if available
-            if settings["explanation_field"] in note and note[settings["explanation_field"]].strip():
+            if text_target != audio_target and explanation_exists:
                 explanation = note[settings["explanation_field"]]
                 debug_log("Using existing explanation text for audio generation")
             else:
