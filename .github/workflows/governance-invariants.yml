@@ -11,8 +11,13 @@ permissions:
 jobs:
   invariants:
     runs-on: ubuntu-latest
+    outputs:
+      new_beta: ${{ steps.beta.outputs.new_beta }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -23,3 +28,30 @@ jobs:
 
       - name: Test add-on packaging and fork updates
         run: python3 -m unittest discover -s tests -v
+
+      - name: Check for a new beta version
+        id: beta
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 -m tools.release_beta --plan "$BASE_SHA" >> "$GITHUB_OUTPUT"
+
+  publish-beta:
+    needs: invariants
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'tash-agentic/ai-language-explainer' &&
+      needs.invariants.outputs.new_beta == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Publish missing beta and verify the public updater
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m tools.release_beta --publish

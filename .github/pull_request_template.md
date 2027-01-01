@@ -5,6 +5,7 @@
 ### Ran here
 - [ ] `python3 tests/test_repo_invariants.py`
 - [ ] Fresh-context verifier review (`.agents/skills/pr-reviewer/SKILL.md`)
+- [ ] For beta delivery, link the public prerelease and confirm the Beta updater downloaded the reviewed package.
 
 ### Not verified here
 - <!-- List untested environments, OSes, or target devices -->
