@@ -154,7 +154,16 @@ python tools/build_addon.py
 
 This version produces `dist/ai-language-explainer-2.2.0-beta.2.ankiaddon`. The build includes only the runtime files listed in the builder.
 
-For a new release, set both `version` and `human_version` in `manifest.json` to the same higher version and refresh `mod` with the Unix timestamp. Keep the package ID unchanged. Run the tests and rebuild. Publish a [GitHub release](https://github.com/tash-agentic/ai-language-explainer/releases) with a matching tag such as `v2.2.0-beta.3` or `v2.2.0`, marking betas as prereleases. Attach the generated file without renaming it. The updater skips drafts, missing or differently named assets, and assets without a SHA-256 digest.
+### Delivering a beta update
+
+1. Pick a version higher than the [published releases](https://github.com/tash-agentic/ai-language-explainer/releases). Set both `version` and `human_version` in `manifest.json` to the same `X.Y.Z-beta.N` and refresh `mod` with the Unix timestamp. Keep the package ID unchanged.
+2. Test, commit, push and review the exact change. A local package alone is invisible to **Check for updates**.
+3. From that clean checkout, run `python -m tools.release_beta --publish` with GitHub CLI authenticated. It builds the package, creates a GitHub prerelease at the pushed commit if missing, and verifies the public Beta download. Share the resulting release link.
+4. To repeat just the public check, run `python -m tools.release_beta`. The check allows time for GitHub's feed cache, verifies the digest and package contents, and checks that Stable excludes the beta. If the published files differ, choose a new version. Never replace a published package.
+
+As a fallback, GitHub Actions runs the same publisher after tests pass on a new beta version pushed to `main`. Pull requests only check the version. Existing prereleases are verified without uploading again. For a local-only experiment, keep the beta version bump out of `main`. Stable releases require a separate deliberate publication with the matching version tag and unchanged package filename.
+
+### Local checks
 
 ```powershell
 python tests/test_repo_invariants.py; python -m unittest discover -s tests
