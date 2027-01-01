@@ -96,7 +96,7 @@ class UpdateInteractionTests(unittest.TestCase):
         self.manager = Mock()
         self.manager.addonMeta.side_effect = lambda name: self.meta.copy()
         self.manager.writeAddonMeta.side_effect = lambda name, meta: self.meta.update(meta)
-        self.manager.install.return_value = object()
+        self.manager.install.return_value = SimpleNamespace()
         self.action = Mock()
         self.action.isEnabled.return_value = True
         self.action.setEnabled.side_effect = lambda value: setattr(self.action.isEnabled, "return_value", value)
@@ -107,7 +107,7 @@ class UpdateInteractionTests(unittest.TestCase):
         modules = {
             "aqt": SimpleNamespace(gui_hooks=hooks, mw=mw),
             "aqt.qt": SimpleNamespace(QAction=lambda *args: self.action),
-            "aqt.addons": SimpleNamespace(InstallOk=object),
+            "aqt.addons": SimpleNamespace(InstallOk=SimpleNamespace),
             "aqt.utils": self.utils,
         }
         with patch.dict(sys.modules, modules), patch.object(updates, "__name__", updates.PACKAGE + ".alx.updates"):
@@ -150,3 +150,33 @@ class UpdateInteractionTests(unittest.TestCase):
             self.manual()
             self.utils.showWarning.assert_called_once()
             self.manager.install.assert_not_called()
+
+    def test_missing_version_explains_how_to_reinstall_only_on_manual_check(self):
+        del self.meta["human_version"]
+        with patch.object(updates, "check_release") as check:
+            self.auto()
+            self.utils.showWarning.assert_not_called()
+            self.manual()
+            check.assert_not_called()
+            self.utils.showWarning.assert_called_once()
+            self.assertIn("Install from file", self.utils.showWarning.call_args.args[0])
+            self.assertTrue(self.action.isEnabled())
+
+    def test_failed_download_and_installer_rejection_allow_manual_retry(self):
+        release = updates.select_release([entry("2.2.0-beta.2")], "2.2.0-beta.1")
+        self.utils.askUser.return_value = True
+        self.manager.install.side_effect = [object(), SimpleNamespace()]
+        with patch.object(updates, "check_release", return_value=release), \
+                patch.object(updates, "download", side_effect=[OSError(), b"first", b"second"]):
+            self.manual()
+            self.manager.install.assert_not_called()
+            self.assertTrue(self.action.isEnabled())
+            self.manual()
+            self.manager.install.assert_called_once_with(b"first")
+            self.assertTrue(self.action.isEnabled())
+            self.assertEqual(self.utils.showWarning.call_count, 2)
+            self.utils.showInfo.assert_not_called()
+            self.manual()
+            self.manager.install.assert_called_with(b"second")
+            self.utils.showInfo.assert_called_once()
+            self.assertFalse(self.action.isEnabled())

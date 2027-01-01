@@ -153,6 +153,11 @@ def setup_updates(menu) -> None:
             return
         installed = meta.get("human_version")
         if not installed:
+            if not automatic:
+                showWarning(
+                    "Anki has no installed version for AI Language Explainer. "
+                    "Reinstall the fork using Tools > Add-ons > Install from file, then restart Anki."
+                )
             return
         manual.setEnabled(False)
 

@@ -77,7 +77,7 @@ If you currently use the original add-on `375742312`, follow the one-time migrat
 
 On profile open the add-on checks the fork's public GitHub releases in the background, waiting 24 hours after a successful check. The request sends no card data or API keys. Beta installs follow newer betas and stable releases. Stable installs follow stable releases only.
 
-Anki asks before downloading. Declining skips repeat reminders for that version. **Tools > AI Language Explainer (tash) > Check for updates?** retries immediately. After checking the download against GitHub's SHA-256 digest and verifying the package identity, the add-on uses Anki's installer. Restart Anki to load the update. You can also install a newer file directly.
+Anki asks before downloading. Declining skips repeat reminders for that version. **Tools > AI Language Explainer (tash) > Check for updates…** retries immediately. After checking the download against GitHub's SHA-256 digest and verifying the package identity, the add-on uses Anki's installer. Restart Anki to load the update. You can also install a newer file directly.
 
 ## Quick setup
 
