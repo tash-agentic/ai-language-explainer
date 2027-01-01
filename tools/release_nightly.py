@@ -1,4 +1,4 @@
-"""Publish an immutable beta on request and verify it through the public updater."""
+"""Publish an immutable nightly build on request and verify it through the public updater."""
 
 from __future__ import annotations
 
@@ -27,27 +27,27 @@ def run(*args: str) -> str:
 
 
 def plan(base: str, version: str) -> bool:
-    """Only a new beta version can enable the main-branch publishing job."""
+    """Only a new nightly version can enable the main-branch publishing job."""
     if not re.fullmatch("[0-9a-f]{40}", base):
         raise ValueError("Expected a base commit SHA")
     previous = json.loads(run("git", "show", f"{base}:manifest.json"))["version"]
-    if "-beta." not in version:
+    if "-nightly." not in version:
         return False
     if version == previous:
         if run("git", "diff", "--name-only", base, "HEAD", "--", *builder.RUNTIME_FILES):
             print("::warning::Add-on files changed without a version bump. "
-                  "The updater cannot deliver this build. Choose a new beta version to ship it.",
+                  "The updater cannot deliver this build. Choose a new nightly version to ship it.",
                   file=sys.stderr)
         return False
     if updates.version_key(version) <= updates.version_key(previous):
-        raise ValueError("A beta must be newer than the previous version")
+        raise ValueError("A nightly must be newer than the previous version")
     return True
 
 
 def publish(version: str, package: Path) -> None:
     """Create only a missing prerelease. Never replace, retag or promote."""
-    if "-beta." not in version:
-        raise ValueError("Only beta versions can be published by this tool")
+    if "-nightly." not in version:
+        raise ValueError("Only nightly versions can be published by this tool")
     tag = f"v{version}"
     releases = json.loads(run("gh", "release", "list", "--repo", REPO, "--limit", "100",
                               "--json", "tagName,isDraft,isPrerelease"))
@@ -72,7 +72,7 @@ def publish(version: str, package: Path) -> None:
     print(run("gh", "release", "create", tag, str(package), "--repo", REPO,
               "--target", sha, "--prerelease", "--latest=false",
               "--title", f"AI Language Explainer {version}",
-              "--notes", "Testing build. Choose Beta in Settings, save, then use "
+              "--notes", "Testing build. Choose Nightly in Settings, save, then use "
               "Check for updates and restart Anki after installation.",
               "--generate-notes"))
 
@@ -88,39 +88,39 @@ def verify(version: str, package: Path) -> None:
         target = next((r for r in entries if r.get("tag_name") == f"v{version}"), None)
         if target and (target.get("draft") or not target.get("prerelease")):
             raise ValueError("Expected a published GitHub prerelease")
-        offer = updates.select_release(entries, "0.0.0", "beta")
+        offer = updates.select_release(entries, "0.0.0", "nightly")
         if offer and updates.version_key(offer.version) > updates.version_key(version):
-            raise ValueError(f"The Beta updater already offers a newer version ({offer.version})")
+            raise ValueError(f"The Nightly updater already offers a newer version ({offer.version})")
         if target and offer and offer.version == version:
             break
     else:
-        raise ValueError(f"Beta updater cannot see v{version} with a valid asset and digest")
+        raise ValueError(f"Nightly updater cannot see v{version} with a valid asset and digest")
 
     if updates.select_release([target], "0.0.0", "stable") is not None:
-        raise ValueError("Beta leaked into the Stable update channel")
+        raise ValueError("Nightly leaked into the Stable update channel")
     # download() validates GitHub's digest, archive safety and fork identity.
     # Compression can vary between the publisher and CI. Compare actual files.
     with zipfile.ZipFile(updates.download(offer)) as remote, zipfile.ZipFile(package) as local:
         if (sorted(remote.namelist()) != sorted(local.namelist())
                 or any(remote.read(name) != local.read(name) for name in local.namelist())):
-            raise ValueError("Published files differ from this build. Use a new beta version.")
-    print(f"Verified Beta download {offer.digest} at {updates.HOMEPAGE}/releases/tag/v{version}")
+            raise ValueError("Published files differ from this build. Use a new nightly version.")
+    print(f"Verified Nightly download {offer.digest} at {updates.HOMEPAGE}/releases/tag/v{version}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", metavar="BASE_SHA", help="Report whether CI should publish")
-    mode.add_argument("--publish", action="store_true", help="Create a missing beta before verification")
+    mode.add_argument("--publish", action="store_true", help="Create a missing nightly before verification")
     args = parser.parse_args()
     version = builder.read_manifest_version(ROOT)
     if args.plan is not None:
-        print("new_beta=" + str(plan(args.plan, version)).lower())
+        print("new_nightly=" + str(plan(args.plan, version)).lower())
         return
-    if "-beta." not in version:
-        raise ValueError("Expected a beta manifest")
+    if "-nightly." not in version:
+        raise ValueError("Expected a nightly manifest")
     if args.publish and run("git", "status", "--porcelain"):
-        raise ValueError("Commit changes before publishing a beta")
+        raise ValueError("Commit changes before publishing a nightly")
     with tempfile.TemporaryDirectory() as tmp:
         package = builder.build_addon(ROOT, Path(tmp) / f"{builder.PACKAGE_PREFIX}-{version}.ankiaddon")
         if args.publish:
@@ -133,4 +133,4 @@ if __name__ == "__main__":
         main()
     except (ValueError, RuntimeError, OSError, HTTPException, zipfile.BadZipFile,
             subprocess.CalledProcessError, builder.BuildError) as exc:
-        sys.exit(f"Beta release failed: {exc}")
+        sys.exit(f"Nightly release failed: {exc}")

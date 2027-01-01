@@ -2,8 +2,8 @@
   "name": "AI Language Explainer (tash)",
   "homepage": "https://github.com/tash-agentic/ai-language-explainer",
   "package": "tash_ai_language_explainer",
-  "version": "2.2.0-beta.4",
-  "human_version": "2.2.0-beta.4",
+  "version": "2.2.0-nightly.1",
+  "human_version": "2.2.0-nightly.1",
   "conflicts": ["375742312"],
-  "mod": 1798791113
+  "mod": 1798846689
 }

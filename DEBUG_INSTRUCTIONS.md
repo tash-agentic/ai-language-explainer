@@ -1,6 +1,6 @@
 # Debugging Instructions for AI Language Explainer (tash)
 
-These steps collect debugging information for **AI Language Explainer (tash)**, package `tash_ai_language_explainer`, version `2.2.0-beta.4`.
+These steps collect debugging information for **AI Language Explainer (tash)**, package `tash_ai_language_explainer`, version `2.2.0-nightly.1`.
 
 Use the [fork repository](https://github.com/tash-agentic/ai-language-explainer) to identify the build you are testing.
 
@@ -47,7 +47,7 @@ If you still have the original numeric add-on installed, do **not** collect logs
 2. Redact secrets and private card text as described above.
 3. Include the following details with the redacted excerpts.
    - A description of what you were doing when the problem occurred
-   - The add-on version (`2.2.0-beta.4`, the version shown at the top of Settings, or the version shown in **Tools > Add-ons**)
+   - The add-on version (`2.2.0-nightly.1`, the version shown at the top of Settings, or the version shown in **Tools > Add-ons**)
    - Your Anki version
    - Your operating system version
    - Any error messages you saw

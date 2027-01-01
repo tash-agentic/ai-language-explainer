@@ -2,7 +2,7 @@
 
 > **Generate AI-powered explanations for language learning with high-quality text-to-speech audio**
 
-**Source build** `2.2.0-beta.4`
+**Source build** `2.2.0-nightly.1`
 
 **Package** `tash_ai_language_explainer`
 
@@ -33,7 +33,7 @@ This fork is maintained separately. Support, releases, and install files for **A
 - Works with any note type, with configurable fields
 - Tabbed settings that show the installed version
 - Options to disable text generation, disable audio generation, or hide the reviewer control
-- Update channel for Stable releases, with an explicit Beta opt-in for testing
+- Update channel for Stable releases, with an explicit Nightly opt-in for testing
 
 ### Kioku reviewer control
 After showing the answer, tap **Generate explanation** once to fill missing enabled outputs. The compact button stays above the answer buttons at a fixed size. When every enabled output already has content, you can choose what to replace or cancel. Use the browser for selective replacements across several cards.
@@ -65,7 +65,7 @@ If you currently use the original add-on `375742312`, follow the one-time migrat
 1. In **Tools > Add-ons**, select the old **AI Language Explainer** and click **View Files**. Go up one level to find the `375742312` folder.
 2. Quit Anki completely. Make a private backup of that folder **outside** the add-ons directory. Its settings and logs may contain API keys.
 3. Rename `375742312` to `tash_ai_language_explainer`. If that destination already exists, leave both folders alone and use the fallback below.
-4. Start Anki, use **Tools > Add-ons > Install from file** to install the beta, then restart Anki. Enable the fork if the old copy was disabled.
+4. Start Anki, use **Tools > Add-ons > Install from file** to install the nightly build, then restart Anki. Enable the fork if the old copy was disabled.
 5. Check **Tools > AI Language Explainer (tash) > Settings** for your fields and model preferences.
 
 **For a clean install or if both copies exist**, privately save any settings you need from the old copy. Remove only the original numeric add-on in **Tools > Add-ons** and restart Anki. Install the fork if needed and re-enter any missing settings. Installing under a new name alone does not copy settings. Leaving the numeric folder in place can keep AnkiWeb prompts active even if that add-on is disabled.
@@ -74,13 +74,13 @@ If you currently use the original add-on `375742312`, follow the one-time migrat
 
 On profile open the add-on checks the fork's public GitHub releases in the background, waiting 24 hours after a successful check. The request sends no card data or API keys.
 
-The saved **Update channel** chooses which newer releases are offered. **Stable (recommended)** is the default whenever the preference is missing or invalid, including upgrades. Stable follows newer stable releases. **Beta** is an explicit opt-in for development and testing, and it may be unstable. Beta follows newer beta and stable releases. Updates move only to a newer version.
+The saved **Update channel** chooses which newer releases are offered. **Stable (recommended)** is the default whenever the preference is missing or invalid, including upgrades. Stable follows newer stable releases. **Nightly** is an explicit opt-in for development and testing, and it may be unstable. Nightly follows newer nightly and stable releases. Updates move only to a newer version.
 
 To change the channel, open Settings, go to **General**, choose **Update channel**, and click **Save**. Everyday review should stay on Stable.
 
 Anki asks before downloading. Declining skips repeat reminders for that version. Choose **Check for updates…** on **General** or in the Tools submenu to retry immediately. Both use the saved channel. After checking the download against GitHub's SHA-256 digest and verifying the package identity, the add-on uses Anki's installer. Restart Anki to load the update. You can also install a newer file directly.
 
-If you installed `2.2.0-beta.1`, that build can receive `2.2.0-beta.2` through its existing update check. After updating and restarting, open Settings and opt into **Beta** if you want later beta builds. Consent is still required before any download.
+If you are upgrading from an older `-beta.N` build, install a `2.2.0-nightly.1` (or newer) `.ankiaddon` file once via **Tools > Add-ons > Install from file** and restart Anki. Any saved Beta channel preference migrates to **Nightly** automatically, and future nightly updates will arrive through **Check for updates**. Consent is still required before any download.
 
 ## Quick setup
 
@@ -138,7 +138,7 @@ Show the answer on a matching note type. Tap **Generate explanation** to start g
 
 ## Requirements
 
-- **Anki Desktop** with Python add-on support. The beta targets modern Anki (25 and later).
+- **Anki Desktop** with Python add-on support. Nightly builds target modern Anki (25 and later).
 - A key with access to your chosen text provider or cloud speech service. Local speech alone requires no cloud key.
 - **Internet connection:** for API calls
 - **TTS engine (optional):** one of the supported engines for audio generation
@@ -152,16 +152,16 @@ Run this from the repository root with Python 3.12 or later.
 python tools/build_addon.py
 ```
 
-This version produces `dist/ai-language-explainer-2.2.0-beta.4.ankiaddon`. The build includes only the runtime files listed in the builder.
+This version produces `dist/ai-language-explainer-2.2.0-nightly.1.ankiaddon`. The build includes only the runtime files listed in the builder.
 
-### Delivering a beta update
+### Delivering a nightly update
 
-1. Pick a version higher than the [published releases](https://github.com/tash-agentic/ai-language-explainer/releases). Set both `version` and `human_version` in `manifest.json` to the same `X.Y.Z-beta.N` and refresh `mod` with the Unix timestamp. Keep the package ID unchanged.
+1. Pick a version higher than the [published releases](https://github.com/tash-agentic/ai-language-explainer/releases). Set both `version` and `human_version` in `manifest.json` to the same `X.Y.Z-nightly.N` and refresh `mod` with the Unix timestamp. Keep the package ID unchanged.
 2. Test, commit, push and review the exact change. A local package alone is invisible to **Check for updates**.
-3. From that clean checkout, run `python -m tools.release_beta --publish` with GitHub CLI authenticated. It builds the package, creates a GitHub prerelease at the pushed commit if missing, and verifies the public Beta download. Share the resulting release link.
-4. To repeat just the public check, run `python -m tools.release_beta`. The check allows time for GitHub's feed cache, verifies the digest and package contents, and checks that Stable excludes the beta. If the published files differ, choose a new version. Never replace a published package.
+3. From that clean checkout, run `python -m tools.release_nightly --publish` with GitHub CLI authenticated. It builds the package, creates a GitHub prerelease at the pushed commit if missing, and verifies the public Nightly download. Share the resulting release link.
+4. To repeat just the public check, run `python -m tools.release_nightly`. The check allows time for GitHub's feed cache, verifies the digest and package contents, and checks that Stable excludes the nightly. If the published files differ, choose a new version. Never replace a published package.
 
-As a fallback, GitHub Actions runs the same publisher after tests pass on a new beta version pushed to `main`. Pull requests only check the version. Existing prereleases are verified without uploading again. For a local-only experiment, keep the beta version bump out of `main`. Stable releases require a separate deliberate publication with the matching version tag and unchanged package filename.
+As a fallback, GitHub Actions runs the same publisher after tests pass on a new nightly version pushed to `main`. Pull requests only check the version. Existing prereleases are verified without uploading again. For a local-only experiment, keep the nightly version bump out of `main`. Stable releases require a separate deliberate publication with the matching version tag and unchanged package filename.
 
 ### Local checks
 

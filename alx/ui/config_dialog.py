@@ -124,10 +124,10 @@ class ConfigDialog(QDialog):
         layout.addWidget(heading("Update channel"))
         self.update_channel_combo = choice("Update channel")
         self.update_channel_combo.addItem("Stable (recommended)", "stable")
-        self.update_channel_combo.addItem("Beta", "beta")
+        self.update_channel_combo.addItem("Nightly", "nightly")
         layout.addWidget(self.update_channel_combo)
         self.update_channel_warning = hint(
-            "Beta is for testing and may disrupt reviews. Use Stable for everyday study."
+            "Nightly is for testing and may disrupt reviews. Use Stable for everyday study."
         )
         self.update_channel_combo.setAccessibleDescription(self.update_channel_warning.text())
         layout.addWidget(self.update_channel_warning)

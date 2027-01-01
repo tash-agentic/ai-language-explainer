@@ -14,8 +14,8 @@ Governed repository initialized by control-center (`tash-agentic/ai-language-exp
 
 - **Zero committed secrets**: Reference secret env var names in config/scripts—never literal API keys or tokens.
 - **No symlinks under `.agents/`**: Keep real files so Windows checkouts never fail without elevated privileges.
-- **Beta delivery**: For add-on updates, default to a new higher `X.Y.Z-beta.N` unless the user specifies otherwise. After tests and review pass on the pushed commit, run `python -m tools.release_beta --publish` before handoff and include the verified release link. A local build or PR alone never reaches Kioku's **Check for updates**.
-- **Release safety**: Respect local-only requests. Never replace an existing release. If verification fails, report the blocker and retry verification with `python -m tools.release_beta` because GitHub can briefly cache the old feed. Publishing does not authorize merging.
+- **Nightly delivery**: For add-on updates, default to a new higher `X.Y.Z-nightly.N` unless the user specifies otherwise. After tests and review pass on the pushed commit, run `python -m tools.release_nightly --publish` before handoff and include the verified release link. A local build or PR alone never reaches Kioku's **Check for updates**.
+- **Release safety**: Respect local-only requests. Never replace an existing release. If verification fails, report the blocker and retry verification with `python -m tools.release_nightly` because GitHub can briefly cache the old feed. Publishing does not authorize merging.
 
 ## Git, Review & Verification Policy
 

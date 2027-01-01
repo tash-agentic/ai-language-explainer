@@ -17,8 +17,8 @@ HOMEPAGE = f"https://github.com/{REPOSITORY}"
 PACKAGE = "tash_ai_language_explainer"
 RELEASES = f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=100"
 MAX_BYTES = 8 * 1024 * 1024
-VERSION = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-beta\.([0-9]+))?")
-CHANNELS = ("stable", "beta")
+VERSION = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-(beta|nightly)\.([0-9]+))?")
+CHANNELS = ("stable", "nightly")
 _manual_action = None
 
 
@@ -38,11 +38,14 @@ def version_key(version: str) -> tuple[int, ...]:
     match = VERSION.fullmatch(version)
     if not match:
         raise ValueError("Unsupported release version")
-    major, minor, patch, beta = match.groups()
-    return int(major), int(minor), int(patch), int(beta is None), int(beta or 0)
+    major, minor, patch, stage, prerelease = match.groups()
+    rank = 2 if stage is None else (1 if stage == "nightly" else 0)
+    return int(major), int(minor), int(patch), rank, int(prerelease or 0)
 
 
 def normalize_channel(channel) -> str:
+    if channel == "beta":
+        return "nightly"
     return channel if channel in CHANNELS else "stable"
 
 
@@ -57,7 +60,7 @@ def saved_channel(meta) -> str:
 
 
 def select_release(releases: list, installed: str, channel: str = "stable") -> Release | None:
-    """Stable follows newer stable releases. Beta follows newer beta or stable releases."""
+    """Stable follows newer stable releases. Nightly follows newer nightly or stable releases."""
     channel = normalize_channel(channel)
     best = version_key(installed)
     selected = None
@@ -68,7 +71,9 @@ def select_release(releases: list, installed: str, channel: str = "stable") -> R
         version = tag.removeprefix("v")
         if release.get("draft") or not VERSION.fullmatch(version):
             continue
-        if channel != "beta" and (release.get("prerelease") or "-beta." in version):
+        if "-beta." in version:
+            continue
+        if channel != "nightly" and (release.get("prerelease") or "-nightly." in version):
             continue
         key = version_key(version)
         if key <= best:
