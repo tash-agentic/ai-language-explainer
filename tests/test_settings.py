@@ -34,6 +34,25 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.config.installed_version(), "3.1.0-beta.4")
         self.manager.addonMeta.assert_called_with(PACKAGE)
 
+    def test_recommendation_preference_is_shared_without_changing_existing_model(self):
+        self.meta["config"].update(openai_model="custom-model", hide_expensive_models=False)
+        self.config.load_config()
+        cfg = self.config.CONFIG
+        self.assertTrue(cfg["recommended_only"])
+        self.assertFalse(cfg["hide_expensive_models"])
+        self.manager.writeConfig.assert_not_called()
+        cfg["recommended_only"] = False
+        cfg["hide_expensive_models"] = True
+        self.config.save_config()
+        self.config.load_config()
+        self.assertFalse(cfg["recommended_only"])
+        self.assertTrue(cfg["hide_expensive_models"])
+        self.assertEqual(cfg["openai_model"], "custom-model")
+        self.assertNotIn("recommended_only", cfg["profiles"]["Default"])
+        self.meta["config"]["recommended_only"] = "invalid"
+        self.config.load_config()
+        self.assertTrue(cfg["recommended_only"])
+
     def test_saved_channel_agrees_with_updater_and_survives_reopen(self):
         self.config.load_config()
         self.assertEqual(self.config.CONFIG["update_channel"], "stable")

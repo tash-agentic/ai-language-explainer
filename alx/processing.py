@@ -7,6 +7,7 @@ import traceback
 
 from .config import CONFIG
 from .logging import debug_log
+from .profiles import PROFILE_DEFAULTS
 from .prompts import render_prompt
 from .providers import generate_text
 
@@ -19,11 +20,7 @@ _PROVIDER_LABELS = {
     "gemini": "Gemini",
     "anthropic": "Anthropic",
 }
-_DEFAULT_MODELS = {
-    "openai": "gpt-4.1",
-    "gemini": "gemini-3.8-flash",
-    "anthropic": "claude-haiku-5-5",
-}
+_DEFAULT_MODELS = {p: PROFILE_DEFAULTS[f"{p}_model"] for p in SUPPORTED_TEXT_PROVIDERS}
 
 
 def _backend_generate_audio(api_key, text, *, settings):

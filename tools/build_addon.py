@@ -36,6 +36,7 @@ RUNTIME_FILES = (
     "alx/reviewer.py",
     "alx/ui/ai_settings.py",
     "alx/ui/note_fields.py",
+    "alx/ui/settings_layout.py",
     "alx/updates.py",
     "alx/ui/__init__.py",
     "alx/ui/bulk_dialog.py",

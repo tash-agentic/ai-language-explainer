@@ -60,6 +60,7 @@ Governed repository initialized by control-center (`tash-agentic/ai-language-exp
 |---|---|
 | Active ephemeral session state & anti-compaction anchors | `.agents/HANDOFF.md` |
 | Cloud VM startup bootstrap | `.agents/environment.json` |
+| Review text models for vocabulary explanations when updating the picker | `.agents/references/model-recommendations.md` |
 | Subsystem specs & file map | `.agents/references/architecture-invariants.md` |
 | Settled ADRs & rejected approaches | `.agents/references/decisions.md` |
 | Multi-agent orchestration playbook | `.agents/references/multi-agent-architecture.md` |

@@ -6,23 +6,17 @@ from copy import deepcopy
 import os
 import requests
 
-from aqt import mw
 from aqt.qt import (
-    QApplication,
     QCheckBox,
-    QComboBox,
     QDialog,
     QHBoxLayout,
-    QHeaderView,
+    QGridLayout,
     QLabel,
     QLineEdit,
     QInputDialog,
     QMessageBox,
     QPushButton,
     QSlider,
-    QTabWidget,
-    QTableWidget,
-    QTableWidgetItem,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -39,7 +33,8 @@ from ..config import (
 from ..logging import debug_log
 from ..profiles import profile_values, validate_profile_name
 from ..updates import manual_update_action
-from .ai_settings import AISettings, ModelPicker, hint
+from .ai_settings import AISettings, ModelPicker
+from .settings_layout import SettingsTabs, VoicePicker, apply_style, choice, heading, hint
 from .note_fields import NoteFields
 from ...api_handler import (
     generate_audio as backend_generate_audio,
@@ -51,282 +46,210 @@ from ...api_handler import (
 
 class ConfigDialog(QDialog):
     def __init__(self, parent=None):
-        super(ConfigDialog, self).__init__(parent)
-        self.setWindowTitle("AI Language Explainer Settings")
-        self.resize(660, 590)
+        super().__init__(parent)
+        self.setWindowTitle("AI Language Explainer")
         self.setup_ui()
         self.load_settings()
+        apply_style(self)
+        screen = (parent or self).screen().availableGeometry()
+        width = min(screen.width(), parent.width()) if parent and parent.isVisible() else screen.width()
+        height = min(screen.height(), parent.height()) if parent and parent.isVisible() else screen.height()
+        self.resize(min(640, width - 20), min(720, height - 56))
 
     def setup_ui(self):
-        main_layout = QVBoxLayout()
-        self.setLayout(main_layout)
-
+        main = QVBoxLayout(self)
+        main.setContentsMargins(10, 10, 10, 10)
+        main.setSpacing(8)
+        header = QHBoxLayout()
+        title = QLabel("Settings")
+        title.setObjectName("title")
+        header.addWidget(title)
+        header.addStretch()
         self.installed_version_label = QLabel()
+        self.installed_version_label.setObjectName("version")
         self.installed_version_label.setTextFormat(Qt.TextFormat.PlainText)
-        main_layout.addWidget(self.installed_version_label)
+        header.addWidget(self.installed_version_label)
+        main.addLayout(header)
 
-        self.tabs = tab_widget = QTabWidget()
-        main_layout.addWidget(tab_widget)
+        self.tabs = SettingsTabs()
+        main.addWidget(self.tabs, 1)
+        self.tabs.add_page(self.general_page(), "General", "General")
+        self.insert_field = choice("Insert a prompt field")
+        qconnect(self.insert_field.activated, self.insert_placeholder)
+        self.note_fields = NoteFields(self.insert_field)
+        self.tabs.add_page(self.note_fields, "Note && Fields", "Fields")
+        self.ai = AISettings()
+        self.openai_key = self.ai.keys["openai_key"]
+        self.elevenlabs_key_input = self.ai.keys["elevenlabs_key"]
+        self.tabs.add_page(self.ai, "AI Preferences", "AI")
+        self.tabs.add_page(self.text_page(), "Text Generation", "Text")
+        self.tabs.add_page(self.audio_page(), "TTS Generation", "Audio")
+        self.tabs.setCurrentIndex(0)
 
-        general = QWidget()
-        layout = QVBoxLayout(general)
-        layout.addWidget(QLabel("<b>Profile</b>"))
-        self.profile_combo = QComboBox()
-        self.profile_combo.setAccessibleName("Active profile")
-        self.profile_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        footer = QHBoxLayout()
+        cancel = QPushButton("Cancel")
+        save = QPushButton("Save")
+        save.setObjectName("save")
+        qconnect(save.clicked, self.save_and_close)
+        qconnect(cancel.clicked, self.reject)
+        footer.addWidget(cancel)
+        footer.addWidget(save)
+        main.addLayout(footer)
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
+
+    def general_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addWidget(heading("Active profile"))
+        self.profile_combo = choice("Active profile")
         layout.addWidget(self.profile_combo)
         qconnect(self.profile_combo.currentTextChanged, self.switch_profile)
-        actions = QHBoxLayout()
-        for operation in ("New", "Duplicate", "Rename"):
+        actions = QGridLayout()
+        for index, operation in enumerate(("New", "Duplicate", "Rename")):
             button = QPushButton(operation)
             qconnect(button.clicked, lambda checked=False, op=operation: self.edit_profile(op))
-            actions.addWidget(button)
+            actions.addWidget(button, index // 2, index % 2)
         self.delete_button = QPushButton("Delete")
+        self.delete_button.setObjectName("delete")
         qconnect(self.delete_button.clicked, self.delete_profile)
-        actions.addWidget(self.delete_button)
+        actions.addWidget(self.delete_button, 1, 1)
         layout.addLayout(actions)
         layout.addWidget(hint(
-            "Each profile keeps its own fields, model, prompt, voice and review preferences. "
-            "Save applies all edits and activates the selected profile. API keys and updates are shared."
+            "Save activates this profile and keeps all edits. Keys, model filters and updates are shared."
         ))
-        layout.addSpacing(12)
-        layout.addWidget(QLabel("<b>UI Preferences</b>"))
-        
-        # Checkbox for hiding the button
-        self.hide_button_checkbox = QCheckBox("Hide 'Generate explanation' button during review")
+        layout.addWidget(heading("UI Preferences"))
+        self.hide_button_checkbox = QCheckBox("Hide review button")
         layout.addWidget(self.hide_button_checkbox)
-
-        layout.addWidget(QLabel("<b>Updates</b>"))
-        update_channel_layout = QHBoxLayout()
-        channel_label = QLabel("Update channel")
-        update_channel_layout.addWidget(channel_label)
-        self.update_channel_combo = QComboBox()
-        channel_label.setBuddy(self.update_channel_combo)
+        layout.addWidget(heading("Update channel"))
+        self.update_channel_combo = choice("Update channel")
         self.update_channel_combo.addItem("Stable (recommended)", "stable")
         self.update_channel_combo.addItem("Beta", "beta")
-        update_channel_layout.addWidget(self.update_channel_combo)
-        update_channel_layout.addStretch()
+        layout.addWidget(self.update_channel_combo)
+        self.update_channel_warning = hint(
+            "Beta is for testing and may disrupt reviews. Use Stable for everyday study."
+        )
+        self.update_channel_combo.setAccessibleDescription(self.update_channel_warning.text())
+        layout.addWidget(self.update_channel_warning)
         self.check_button = QPushButton("Check for updates…")
         action = manual_update_action()
         self.check_button.setEnabled(bool(action and action.isEnabled()))
         if action:
             qconnect(action.enabledChanged, self.check_button.setEnabled)
             qconnect(self.check_button.clicked, self.check_updates)
-        update_channel_layout.addWidget(self.check_button)
-        layout.addLayout(update_channel_layout)
+        layout.addWidget(self.check_button)
+        layout.addStretch()
+        return page
 
-        self.update_channel_warning = QLabel(
-            "Beta builds are for testing and development only. They may disrupt reviews. "
-            "Choose Stable for everyday use."
-        )
-        self.update_channel_warning.setWordWrap(True)
-        self.update_channel_combo.setAccessibleDescription(self.update_channel_warning.text())
-        layout.addWidget(self.update_channel_warning)
-        layout.addStretch() # Add stretch
-        tab_widget.addTab(general, "General")
-        self.prompt_hint = hint("")
-        self.prompt_hint.setTextFormat(Qt.TextFormat.PlainText)
-        self.prompt_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.prompt_hint.setMaximumHeight(65)
-        self.note_fields = NoteFields(self.prompt_hint)
-        tab_widget.addTab(self.note_fields, "Note && Fields")
-        self.ai = AISettings()
-        self.openai_key = self.ai.keys["openai_key"]
-        self.elevenlabs_key_input = self.ai.keys["elevenlabs_key"]
-        tab_widget.addTab(self.ai, "AI Preferences")
-
-        self.text_tab = text_gen_tab = QWidget()
-        layout = QVBoxLayout(text_gen_tab) # Reuse 'layout' for this tab's content
-
-        layout.addWidget(QLabel("<b>Text Generation</b>"))
-        
-        # Checkbox for disabling text generation
+    def text_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addWidget(heading("Text generation"))
         self.disable_text_generation_checkbox = QCheckBox("Disable text generation")
         layout.addWidget(self.disable_text_generation_checkbox)
         qconnect(self.disable_text_generation_checkbox.toggled, self.update_text_generation_panels)
-        
-        # Create a container widget for the text generation settings
         self.text_generation_settings_widget = QWidget()
-        text_gen_layout = QVBoxLayout(self.text_generation_settings_widget)
-        text_gen_layout.setContentsMargins(0, 0, 0, 0)
-        
+        contents = QVBoxLayout(self.text_generation_settings_widget)
+        contents.setContentsMargins(0, 0, 0, 0)
+        contents.setSpacing(10)
         self.picker = ModelPicker(self.ai)
-        text_gen_layout.addWidget(self.picker)
-        text_gen_layout.addWidget(QLabel("<b>Prompt</b>"))
-        text_gen_layout.addWidget(self.prompt_hint)
+        contents.addWidget(self.picker)
+        prompt_row = QHBoxLayout()
+        prompt_row.addWidget(heading("Prompt"))
+        prompt_row.addWidget(self.insert_field, 1)
+        contents.addLayout(prompt_row)
         self.gpt_prompt_input = QTextEdit()
-        self.gpt_prompt_input.setMinimumHeight(150)
-        text_gen_layout.addWidget(self.gpt_prompt_input)
-        
-        layout.addWidget(self.text_generation_settings_widget)
-        tab_widget.addTab(text_gen_tab, "Text Generation")
+        self.gpt_prompt_input.setAcceptRichText(False)
+        self.gpt_prompt_input.setAccessibleName("Explanation prompt")
+        self.gpt_prompt_input.setMinimumHeight(170)
+        contents.addWidget(self.gpt_prompt_input, 1)
+        layout.addWidget(self.text_generation_settings_widget, 1)
+        return page
 
-        # TTS Generation
-        tts_gen_tab = QWidget()
-        layout = QVBoxLayout(tts_gen_tab) # Reuse 'layout' for this tab's content
+    def insert_placeholder(self, index):
+        if index > 0:
+            self.gpt_prompt_input.insertPlainText(self.insert_field.itemText(index))
+            self.insert_field.setCurrentIndex(0)
+            self.gpt_prompt_input.setFocus()
 
-        layout.addWidget(QLabel("<b>TTS Generation</b>"))
-        
-        # Checkbox for disabling audio generation
+    def audio_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addWidget(heading("Speech"))
         self.disable_audio_checkbox = QCheckBox("Disable audio generation")
         layout.addWidget(self.disable_audio_checkbox)
         qconnect(self.disable_audio_checkbox.toggled, self.update_tts_panels)
-        
-        # Create a container widget for the engine selection
-        self.engine_selection_widget = QWidget()
-        engine_layout_container = QHBoxLayout(self.engine_selection_widget) # Renamed to avoid conflict
-        engine_layout_container.setContentsMargins(0, 0, 0, 0) # Remove extra margins
-        engine_layout_container.addWidget(QLabel("Engine:"))
-        self.tts_engine_combo = QComboBox()
+        self.tts_engine_combo = choice("Speech engine")
         self.tts_engine_combo.addItems(["VoiceVox", "ElevenLabs", "OpenAI TTS", "AivisSpeech"])
         qconnect(self.tts_engine_combo.currentIndexChanged, self.update_tts_panels)
-        engine_layout_container.addWidget(self.tts_engine_combo)
-        layout.addWidget(self.engine_selection_widget) # Add the container widget
+        layout.addWidget(self.tts_engine_combo)
 
-        # VoiceVox subpanel
-        self.panel_voicevox = QWidget()
-        pv = QVBoxLayout(self.panel_voicevox)
-        pv.setContentsMargins(0,0,0,0)
-        self.voicevox_test_btn = QPushButton("Test VoiceVox Connection")
-        qconnect(self.voicevox_test_btn.clicked, self.test_voicevox_connection)
-        pv.addWidget(self.voicevox_test_btn)
+        self.voicevox_picker = VoicePicker(self.play_voicevox_sample_ui, self.set_voicevox_default_style)
+        self.aivisspeech_picker = VoicePicker(self.play_aivisspeech_sample_ui, self.set_aivisspeech_default_style)
+        self.panels = {}
+        for engine, test, load, picker in (
+            ("VoiceVox", self.test_voicevox_connection, self.load_voicevox_voices_ui, self.voicevox_picker),
+            ("AivisSpeech", self.test_aivisspeech_connection, self.load_aivisspeech_voices_ui, self.aivisspeech_picker),
+        ):
+            panel = self.panels[engine] = QWidget()
+            controls = QVBoxLayout(panel)
+            controls.setContentsMargins(0, 0, 0, 0)
+            test_button = QPushButton("Test connection")
+            qconnect(test_button.clicked, test)
+            controls.addWidget(test_button)
+            load_button = QPushButton("Load voices")
+            qconnect(load_button.clicked, load)
+            controls.addWidget(load_button)
+            controls.addWidget(picker)
+            layout.addWidget(panel)
 
-        # Load Available Voices for VoiceVox
-        self.voicevox_load_voices_btn = QPushButton("Load Available Voices")
-        qconnect(self.voicevox_load_voices_btn.clicked, self.load_voicevox_voices_ui)
-        pv.addWidget(self.voicevox_load_voices_btn)
-
-        # Voices Table for VoiceVox
-        self.voicevox_voices_table = QTableWidget()
-        self.voicevox_voices_table.setColumnCount(4)
-        self.voicevox_voices_table.setHorizontalHeaderLabels(["Speaker", "Style", "Play Sample", "Use as Default"])
-        self.voicevox_voices_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.voicevox_voices_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.voicevox_voices_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        self.voicevox_voices_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-        self.voicevox_voices_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        pv.addWidget(self.voicevox_voices_table)
-
-        layout.addWidget(self.panel_voicevox)
-
-        # ElevenLabs subpanel
-        self.panel_elevenlabs = QWidget()
-        pel = QVBoxLayout(self.panel_elevenlabs)
-        pel.setContentsMargins(0,0,0,0)
-        eleven_key_layout = QHBoxLayout()
-        eleven_key_layout.addWidget(QLabel("Manage the ElevenLabs key in AI Preferences."))
-        self.elevenlabs_validate_btn = QPushButton("Validate Key")
-        qconnect(self.elevenlabs_validate_btn.clicked, self.validate_elevenlabs_key)
-        eleven_key_layout.addWidget(self.elevenlabs_validate_btn)
-        pel.addLayout(eleven_key_layout)
-
-        elevenlabs_instructions = QLabel(
-            "Create or manage your key at "
-            "<a href=\"https://elevenlabs.io/app/developers/api-keys\">https://elevenlabs.io/app/developers/api-keys</a>. "
-            "Ensure the key grants access to the text-to-speech endpoint and read access to the voices endpoint."
-        )
-        elevenlabs_instructions.setWordWrap(True)
-        elevenlabs_instructions.setOpenExternalLinks(True)
-        elevenlabs_instructions.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.LinksAccessibleByMouse
-        )
-        pel.addWidget(elevenlabs_instructions)
-        # Free-form Voice ID input
-        voice_id_layout = QHBoxLayout()
-        voice_id_layout.addWidget(QLabel("Voice ID:"))
+        panel = self.panels["ElevenLabs"] = QWidget()
+        eleven = QVBoxLayout(panel)
+        eleven.setContentsMargins(0, 0, 0, 0)
+        eleven.addWidget(heading("Voice ID"))
         self.elevenlabs_voice_id_input = QLineEdit()
-        voice_id_layout.addWidget(self.elevenlabs_voice_id_input)
-        pel.addLayout(voice_id_layout)
-        layout.addWidget(self.panel_elevenlabs)
+        self.elevenlabs_voice_id_input.setAccessibleName("ElevenLabs voice ID")
+        eleven.addWidget(self.elevenlabs_voice_id_input)
+        instructions = hint(
+            'Enter your <a href="https://elevenlabs.io/app/developers/api-keys">ElevenLabs key</a> '
+            'in AI Preferences. Allow speech generation and read access to voices.'
+        )
+        instructions.setOpenExternalLinks(True)
+        eleven.addWidget(instructions)
+        validate = QPushButton("Validate ElevenLabs key")
+        qconnect(validate.clicked, self.validate_elevenlabs_key)
+        eleven.addWidget(validate)
+        layout.addWidget(panel)
 
-        # OpenAI TTS subpanel
-        self.panel_openai_tts = QWidget()
-        poi = QVBoxLayout(self.panel_openai_tts)
-        poi.setContentsMargins(0,0,0,0)
-        
-        # Voice selection row
-        openai_tts_layout = QHBoxLayout()
-        openai_tts_layout.addWidget(QLabel("OpenAI TTS Voice:"))
-        self.openai_tts_combo = QComboBox()
-        self.openai_tts_combo.addItems(["alloy","ash","ballad","coral","echo","fable","nova","onyx","sage","shimmer"])
-        openai_tts_layout.addWidget(self.openai_tts_combo)
-        self.openai_tts_validate_btn = QPushButton("Validate Key")
-        qconnect(self.openai_tts_validate_btn.clicked, self.validate_openai_key) # Reconnect OpenAI key validation
-        openai_tts_layout.addWidget(self.openai_tts_validate_btn)
-        poi.addLayout(openai_tts_layout)
-        
-        # Speed slider row
-        speed_layout = QHBoxLayout()
-        speed_layout.addWidget(QLabel("Speed:"))
+        panel = self.panels["OpenAI TTS"] = QWidget()
+        speech = QVBoxLayout(panel)
+        speech.setContentsMargins(0, 0, 0, 0)
+        speech.addWidget(heading("Voice"))
+        self.openai_tts_combo = choice("OpenAI voice")
+        self.openai_tts_combo.addItems(["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"])
+        speech.addWidget(self.openai_tts_combo)
+        speed = QHBoxLayout()
+        speed.addWidget(QLabel("Speed"))
         self.openai_tts_speed_slider = QSlider(Qt.Orientation.Horizontal)
-        self.openai_tts_speed_slider.setMinimum(50)  # 0.5 * 100
-        self.openai_tts_speed_slider.setMaximum(300) # 3.0 * 100
-        self.openai_tts_speed_slider.setValue(100)   # 1.0 * 100 (default)
-        self.openai_tts_speed_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
-        self.openai_tts_speed_slider.setTickInterval(50)  # Ticks at 0.5, 1.0, 1.5, 2.0, 2.5, 3.0
-        speed_layout.addWidget(self.openai_tts_speed_slider)
-        
-        # Speed value label
+        self.openai_tts_speed_slider.setAccessibleName("Speech speed")
+        self.openai_tts_speed_slider.setRange(50, 300)
+        self.openai_tts_speed_slider.setValue(100)
+        self.openai_tts_speed_slider.setMinimumHeight(40)
         self.openai_tts_speed_label = QLabel("1.0x")
-        self.openai_tts_speed_label.setMinimumWidth(40)
-        speed_layout.addWidget(self.openai_tts_speed_label)
-        
-        # Connect slider to update label
         qconnect(self.openai_tts_speed_slider.valueChanged, self.update_speed_label)
-        
-        poi.addLayout(speed_layout)
-        layout.addWidget(self.panel_openai_tts)
-
-        # AivisSpeech subpanel
-        self.panel_aivisspeech = QWidget()
-        pas = QVBoxLayout(self.panel_aivisspeech)
-        pas.setContentsMargins(0,0,0,0)
-        
-        # Test Connection Button (kept at the top or bottom for consistency)
-        self.aivisspeech_test_btn = QPushButton("Test AivisSpeech Connection")
-        qconnect(self.aivisspeech_test_btn.clicked, self.test_aivisspeech_connection)
-        pas.addWidget(self.aivisspeech_test_btn)
-
-        # Load Voices Button
-        self.aivisspeech_load_voices_btn = QPushButton("Load Available Voices")
-        qconnect(self.aivisspeech_load_voices_btn.clicked, self.load_aivisspeech_voices_ui)
-        pas.addWidget(self.aivisspeech_load_voices_btn)
-
-        # Voices Table
-        self.aivisspeech_voices_table = QTableWidget()
-        self.aivisspeech_voices_table.setColumnCount(4) # Speaker, Style, Play, Set Default
-        self.aivisspeech_voices_table.setHorizontalHeaderLabels(["Speaker", "Style", "Play Sample", "Use as Default"])
-        self.aivisspeech_voices_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.aivisspeech_voices_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.aivisspeech_voices_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        self.aivisspeech_voices_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-        self.aivisspeech_voices_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.aivisspeech_voices_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers) # Make table read-only
-        pas.addWidget(self.aivisspeech_voices_table)
-        
-        layout.addWidget(self.panel_aivisspeech)
-
-        self.update_tts_panels() # Call once to set initial visibility
-        layout.addStretch() # Add stretch
-        tab_widget.addTab(tts_gen_tab, "TTS Generation")
-
-        tab_widget.setCurrentIndex(0)
-
-        # Buttons (common to all tabs, so placed outside the tab_widget)
-        button_layout = QHBoxLayout()
-        save_button = QPushButton("Save")
-        cancel_button = QPushButton("Cancel")
-        qconnect(save_button.clicked, self.save_and_close)
-        qconnect(cancel_button.clicked, self.reject)
-        button_layout.addWidget(save_button)
-        button_layout.addWidget(cancel_button)
-        main_layout.addLayout(button_layout)
-        for button in self.findChildren(QPushButton):
-            button.setAutoDefault(False)
+        speed.addWidget(self.openai_tts_speed_slider)
+        speed.addWidget(self.openai_tts_speed_label)
+        speech.addLayout(speed)
+        validate = QPushButton("Validate OpenAI key")
+        qconnect(validate.clicked, self.validate_openai_key)
+        speech.addWidget(validate)
+        layout.addWidget(panel)
+        layout.addStretch()
+        return page
 
     def load_settings(self):
         load_config()
-        self.installed_version_label.setText(f"Installed version: {installed_version()}")
+        self.installed_version_label.setText(f"Version {installed_version()}")
         self.ai.load(CONFIG)
         self.update_channel_combo.setCurrentIndex(self.update_channel_combo.findData(CONFIG["update_channel"]))
         self.profiles = deepcopy(CONFIG["profiles"])
@@ -340,7 +263,6 @@ class ConfigDialog(QDialog):
         self.profile_combo.setCurrentText(name)
         self.profile_combo.blockSignals(False)
         self.delete_button.setEnabled(len(self.profiles) > 1)
-        self.setWindowTitle(f"AI Language Explainer Settings — {name}")
         values = self.profiles[name]
         self.note_fields.load(values)
         self.picker.load(values)
@@ -352,8 +274,8 @@ class ConfigDialog(QDialog):
         self.update_speed_label()
         self.aivisspeech_style_id = values["aivisspeech_style_id"]
         self.voicevox_style_id = values["voicevox_style_id"]
-        self.aivisspeech_voices_table.setRowCount(0)
-        self.voicevox_voices_table.setRowCount(0)
+        self.aivisspeech_picker.hide()
+        self.voicevox_picker.hide()
         self.disable_audio_checkbox.setChecked(values["disable_audio"])
         self.hide_button_checkbox.setChecked(values["hide_button"])
         self.disable_text_generation_checkbox.setChecked(values["disable_text_generation"])
@@ -364,11 +286,11 @@ class ConfigDialog(QDialog):
         try:
             fields = self.note_fields.values()
         except ValueError as exc:
-            self.tabs.setCurrentWidget(self.note_fields)
+            self.tabs.setCurrentIndex(1)
             QMessageBox.warning(self, "Check input fields", str(exc))
             return False
         if not self.picker.model.currentText().strip() and not self.disable_text_generation_checkbox.isChecked():
-            self.tabs.setCurrentWidget(self.text_tab)
+            self.tabs.setCurrentIndex(3)
             QMessageBox.warning(self, "Missing model", "Choose a model or type its ID.")
             return False
         self.profiles[self.active].update({
@@ -440,6 +362,7 @@ class ConfigDialog(QDialog):
             "profiles": self.profiles,
             "active_profile": self.active,
             "hide_expensive_models": self.ai.hide_expensive.isChecked(),
+            "recommended_only": self.ai.recommended.isChecked(),
             "update_channel": self.update_channel_combo.currentData(),
         })
         save_config()
@@ -463,26 +386,10 @@ class ConfigDialog(QDialog):
         self.openai_tts_speed_label.setText(f"{speed_value:.1f}x")
 
     def update_tts_panels(self):
-        # Show the panel matching the selected TTS engine only
-        engine = self.tts_engine_combo.currentText()
-        
-        # If audio is disabled, hide all TTS panels
-        if self.disable_audio_checkbox.isChecked():
-            self.panel_voicevox.setVisible(False)
-            self.panel_elevenlabs.setVisible(False)
-            self.panel_openai_tts.setVisible(False)
-            self.panel_aivisspeech.setVisible(False) # Hide AivisSpeech panel
-            self.engine_selection_widget.setVisible(False) # Hide engine selection
-        else:
-            self.engine_selection_widget.setVisible(True) # Show engine selection
-            self.panel_voicevox.setVisible(engine == "VoiceVox")
-            self.panel_elevenlabs.setVisible(engine == "ElevenLabs")
-            self.panel_openai_tts.setVisible(engine == "OpenAI TTS")
-            self.panel_aivisspeech.setVisible(engine == "AivisSpeech") # Show/hide AivisSpeech panel
-            if engine == "AivisSpeech" and self.panel_aivisspeech.isVisible():
-                # Optionally auto-load voices or prompt user
-                # For now, user must click "Load Voices"
-                pass
+        enabled = not self.disable_audio_checkbox.isChecked()
+        self.tts_engine_combo.setVisible(enabled)
+        for engine, panel in self.panels.items():
+            panel.setVisible(enabled and engine == self.tts_engine_combo.currentText())
 
     def validate_elevenlabs_key(self):
         # Simple key validation for ElevenLabs
@@ -576,7 +483,7 @@ class ConfigDialog(QDialog):
     def load_aivisspeech_voices_ui(self):
         debug_log("Attempting to load AivisSpeech voices for UI...")
         voices = get_aivisspeech_voices() # Assumes base_url is default http://127.0.0.1:10101
-        self.aivisspeech_voices_table.setRowCount(0) # Clear existing rows
+        self.aivisspeech_picker.hide()
 
         if voices is None:
             QMessageBox.warning(self, "Load Voices Failed", "Could not retrieve voices from AivisSpeech. Is it running?")
@@ -586,36 +493,10 @@ class ConfigDialog(QDialog):
             QMessageBox.information(self, "No Voices Found", "AivisSpeech is running, but no voices were found.")
             return
 
-        self.aivisspeech_voices_table.setRowCount(len(voices))
-        for i, voice_info in enumerate(voices):
-            speaker_name = voice_info.get('speaker_name', 'N/A')
-            style_name = voice_info.get('style_name', 'N/A')
-            style_id = voice_info.get('style_id')
-
-            self.aivisspeech_voices_table.setItem(i, 0, QTableWidgetItem(speaker_name))
-            self.aivisspeech_voices_table.setItem(i, 1, QTableWidgetItem(style_name))
-
-            play_btn = QPushButton("Play")
-            # Store style_id in the button itself or use a lambda with default argument
-            play_btn.setProperty("style_id", style_id) 
-            qconnect(play_btn.clicked, lambda checked=False, sid=style_id: self.play_aivisspeech_sample_ui(sid))
-            self.aivisspeech_voices_table.setCellWidget(i, 2, play_btn)
-            
-            default_btn = QPushButton("Set Default")
-            default_btn.setProperty("style_id", style_id)
-            qconnect(default_btn.clicked, lambda checked=False, sid=style_id: self.set_aivisspeech_default_style(sid))
-            self.aivisspeech_voices_table.setCellWidget(i, 3, default_btn)
-
-        # Highlight currently selected default voice if it exists
-        current_default_id = self.aivisspeech_style_id
-        if current_default_id is not None:
-            for i in range(self.aivisspeech_voices_table.rowCount()):
-                button_widget = self.aivisspeech_voices_table.cellWidget(i, 3)
-                if button_widget and button_widget.property("style_id") == current_default_id:
-                    self.aivisspeech_voices_table.selectRow(i) # Visually indicate
-                    # You might want to change button text or style too
-                    break
-        debug_log(f"Displayed {len(voices)} AivisSpeech voices in table.")
+        self.aivisspeech_picker.populate(
+            [(v.get("speaker_name", "Unknown"), v.get("style_name", "Default"), v.get("style_id"))
+             for v in voices], self.aivisspeech_style_id
+        )
 
     def play_aivisspeech_sample_ui(self, style_id):
         if style_id is None:
@@ -676,30 +557,7 @@ class ConfigDialog(QDialog):
             for st in sp.get("styles", []):
                 voices.append((name, st.get("name", "Default"), st.get("id")))
 
-        self.voicevox_voices_table.setRowCount(len(voices))
-        for row, (name, style_name, style_id) in enumerate(voices):
-            self.voicevox_voices_table.setItem(row, 0, QTableWidgetItem(name))
-            self.voicevox_voices_table.setItem(row, 1, QTableWidgetItem(style_name))
-
-            # Play button
-            play_btn = QPushButton("Play")
-            qconnect(play_btn.clicked, lambda _, sid=style_id: self.play_voicevox_sample_ui(sid))
-            self.voicevox_voices_table.setCellWidget(row, 2, play_btn)
-
-            # Set Default button
-            default_btn = QPushButton("Set Default")
-            default_btn.setProperty("style_id", style_id)
-            qconnect(default_btn.clicked, lambda _, sid=style_id: self.set_voicevox_default_style(sid))
-            self.voicevox_voices_table.setCellWidget(row, 3, default_btn)
-
-        # Highlight existing default style
-        current = self.voicevox_style_id
-        if current is not None:
-            for r in range(self.voicevox_voices_table.rowCount()):
-                btn = self.voicevox_voices_table.cellWidget(r, 3)
-                if btn and btn.property("style_id") == current:
-                    self.voicevox_voices_table.selectRow(r)
-                    break
+        self.voicevox_picker.populate(voices, self.voicevox_style_id)
 
     def play_voicevox_sample_ui(self, style_id):
         if style_id is None:
@@ -744,27 +602,11 @@ class ConfigDialog(QDialog):
 
     def set_aivisspeech_default_style(self, style_id):
         self.aivisspeech_style_id = style_id
-        QMessageBox.information(self, "Default Voice Set", f"AivisSpeech voice style ID {style_id} has been set as the default for new generations.")
-        # Re-highlight or update UI
-        self.aivisspeech_voices_table.clearSelection()
-        for i in range(self.aivisspeech_voices_table.rowCount()):
-            button_widget = self.aivisspeech_voices_table.cellWidget(i, 3) # Check the "Set Default" button
-            if button_widget and button_widget.property("style_id") == style_id:
-                self.aivisspeech_voices_table.selectRow(i)
-                # Optionally, change button text to "Current Default" or disable it
-                break
-        debug_log(f"AivisSpeech default style ID set to: {style_id}")
+        self.aivisspeech_picker.show_default(style_id)
 
     def set_voicevox_default_style(self, style_id):
         self.voicevox_style_id = style_id
-        QMessageBox.information(self, "Default Style Set",
-                                f"VoiceVox style ID {style_id} has been set as the default.")
-        self.voicevox_voices_table.clearSelection()
-        for i in range(self.voicevox_voices_table.rowCount()):
-            btn = self.voicevox_voices_table.cellWidget(i, 3)
-            if btn and btn.property("style_id") == style_id:
-                self.voicevox_voices_table.selectRow(i)
-                break
+        self.voicevox_picker.show_default(style_id)
 
 
 __all__ = ["ConfigDialog"]

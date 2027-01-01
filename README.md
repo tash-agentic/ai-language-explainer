@@ -2,7 +2,7 @@
 
 > **Generate AI-powered explanations for language learning with high-quality text-to-speech audio**
 
-**Source build** `2.2.0-beta.3`
+**Source build** `2.2.0-beta.4`
 
 **Package** `tash_ai_language_explainer`
 
@@ -88,13 +88,17 @@ If you installed `2.2.0-beta.1`, that build can receive `2.2.0-beta.2` through i
 
 **General** opens first. When upgrading, your existing setup becomes **Default**. Use **Duplicate** to try a different prompt on the same note type or **New** for a fresh profile. Each profile remembers the note type, mappings, provider, models, prompt, speech options and reviewer visibility. You can rename profiles or delete all but the last one. Switch freely while editing. **Save** commits all profile edits and activates the selected one. **Cancel** discards the edits.
 
-Under **Note & Fields**, click **Add field** for each additional input. For example, map `context` to a field called *Usage Notes* and use `Explain {word} as used in {sentence}. Consider {context}.` Placeholder names are case-sensitive. Use double braces for literal braces. The Text Generation tab shows your available placeholders. Only mapped output fields are written.
+Under **Note & Fields**, click **Add field** for each additional input. For example, map `context` to a field called *Usage Notes* and use `Explain {word} as used in {sentence}. Consider {context}.` Placeholder names are case-sensitive. Use double braces for literal braces. In **Text Generation**, place the cursor in the prompt and use **Insert field…** to add a placeholder. Only mapped output fields are written.
 
 ### Providers, privacy and cost
 
 **AI Preferences** holds shared keys for OpenAI, Gemini, Claude and ElevenLabs. Changing profiles leaves them alone. Anki stores these keys locally in the add-on configuration. Keep that file and logs private. Generating text sends the rendered prompt with its substituted note content to the selected provider. Cloud speech services receive the text to speak.
 
-**Text Generation** includes offline suggestions. **Fetch models** requests a list with the corresponding key. You can type an exact ID even if it is missing from the list. The shared **Hide higher-cost models** option is on by default and filters suggestions by model family. A saved or typed model can still run and incur charges. This is a hint, not a spending limit. Confirm availability and pricing for your account before batch generation.
+On narrow screens the tabs read **General**, **Fields**, **AI**, **Text** and **Audio**. Scroll each page vertically. **Save** and **Cancel** remain in reach.
+
+**Only show recommended models** starts enabled in **AI Preferences**. The **Recommended only** checkbox in **Text Generation** controls the same setting across profiles. These suggestions focus on brief explanations in the target language, contextual meaning and natural speech. Turn the filter off to see older models, variants and newly fetched IDs. Existing model IDs stay active even if filtered out. New profiles start with GPT-6 Luna for OpenAI.
+
+**Text Generation** includes offline suggestions. **Fetch models** requests a list with the corresponding key. You can type an exact ID even if it is missing from the list. The separate **Hide higher-cost models** option starts enabled and filters suggestions by model family. Disable it to see higher-cost recommendations. A saved or typed model can still run and incur charges. This is a hint, not a spending limit. Confirm availability and pricing for your account before batch generation.
 
 See the model catalogs for [OpenAI](https://developers.openai.com/api/docs/models), [Gemini](https://ai.google.dev/gemini-api/docs/models) and [Claude](https://platform.claude.com/docs/en/models/overview). Use a text model compatible with OpenAI Responses or Chat Completions, Gemini generateContent, or Anthropic Messages.
 
@@ -148,7 +152,7 @@ Run this from the repository root with Python 3.12 or later.
 python tools/build_addon.py
 ```
 
-This version produces `dist/ai-language-explainer-2.2.0-beta.3.ankiaddon`. The build includes only the runtime files listed in the builder.
+This version produces `dist/ai-language-explainer-2.2.0-beta.4.ankiaddon`. The build includes only the runtime files listed in the builder.
 
 ### Delivering a beta update
 

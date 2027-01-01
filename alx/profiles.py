@@ -42,6 +42,7 @@ CREDENTIAL_KEYS = frozenset({
 SHARED_KEYS = frozenset({
     *CREDENTIAL_KEYS,
     "hide_expensive_models",
+    "recommended_only",
     "update_channel",
 })
 
@@ -53,7 +54,7 @@ PROFILE_DEFAULTS: dict[str, Any] = {
     "explanation_audio_field": "",
     "extra_fields": [],
     "text_provider": "openai",
-    "openai_model": "gpt-4.1",
+    "openai_model": "gpt-6-luna",
     "gemini_model": "gemini-3.8-flash",
     "anthropic_model": "claude-haiku-5-5",
     "gpt_prompt": DEFAULT_GPT_PROMPT,
@@ -76,6 +77,7 @@ SHARED_DEFAULTS: dict[str, Any] = {
     "anthropic_key": "",
     "elevenlabs_key": "",
     "hide_expensive_models": True,
+    "recommended_only": True,
     "update_channel": "stable",
 }
 
