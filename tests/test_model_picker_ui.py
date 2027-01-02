@@ -162,6 +162,7 @@ class _FakeComboBox(_FakeWidget):
         self._blocked = False
         self._line_edit = _FakeLineEdit()
         self.currentIndexChanged = _FakeSignal()
+        self.activated = _FakeSignal()
         self.editTextChanged = _FakeSignal()
 
     def setEditable(self, editable):
@@ -228,13 +229,19 @@ class _FakeComboBox(_FakeWidget):
         return self._items[index][0]
 
     def setCurrentIndex(self, index):
+        changed = index != self._index
         self._index = index
         if 0 <= index < len(self._items):
             self._text = self._items[index][0]
-        if not self._blocked:
+        if not self._blocked and changed:
             self.currentIndexChanged.emit(index)
             if self._editable:
                 self.editTextChanged.emit(self._text)
+
+    def activate(self, index):
+        self.setCurrentIndex(index)
+        if not self._blocked:
+            self.activated.emit(index)
 
     def setEditText(self, text):
         self._text = text
@@ -356,6 +363,15 @@ class ModelPickerReasoningTests(unittest.TestCase):
         self.assertEqual(self.picker.reasoning.currentData(), "max")
         self.assertEqual(self.picker.values()["openai_reasoning_level"], "max")
 
+        # Deliberately re-selecting index 0 (Model default) after fallback clears 'max'.
+        self.picker.model.setEditText("gpt-5")
+        self.assertEqual(self.picker.reasoning.currentData(), "default")
+        self.picker.reasoning.activate(0)
+        self.assertNotIn("Max isn't supported", self.picker.reasoning_message.text())
+        self.picker.model.setEditText("gpt-6.2-sol")
+        self.assertEqual(self.picker.reasoning.currentData(), "default")
+        self.assertEqual(self.picker.values()["openai_reasoning_level"], "default")
+
     def test_provider_switching_preserves_independent_reasoning_levels(self):
         self.picker.load({
             **PROFILE_DEFAULTS,
@@ -436,6 +452,12 @@ class ModelPickerReasoningTests(unittest.TestCase):
         self.picker.provider.setCurrentIndex(self.picker.provider.findData("gemini"))
         self.picker.model.setEditText("gemini-3-flash-preview")
         self.assertEqual(self.picker.reasoning.itemText(0), "Model default (high)")
+
+        self.picker.provider.setCurrentIndex(self.picker.provider.findData("openai"))
+        self.picker.model.setEditText("gpt-5.5-pro")
+        self.assertEqual(self.picker.reasoning.itemText(0), "Model default (high)")
+        self.picker.model.setEditText("gpt-5.4-pro")
+        self.assertEqual(self.picker.reasoning.itemText(0), "Model default (medium)")
 
 
 if __name__ == "__main__":

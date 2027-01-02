@@ -166,13 +166,24 @@ def _openai_reasoning_spec(model: str) -> ReasoningSpec:
         return ReasoningSpec("openai", "none")
 
     # GPT-6 family.
-    if canonical in {"gpt-6-luna", "gpt-6.1-terra"}:
+    if canonical in {"gpt-6-luna", "gpt-6.1-luna", "gpt-6.1-terra", "gpt-6-terra", "gpt-6-sol"}:
         return ReasoningSpec("openai", "openai_effort", ("none", "low", "medium", "high", "xhigh", "max"), "medium")
-    if canonical in {"gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-astra", "gpt-6-astra"}:
+    if canonical in {
+        "gpt-6.1-sol",
+        "gpt-6.2-sol",
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.1-astra",
+        "gpt-6-astra",
+    }:
         return ReasoningSpec("openai", "openai_effort", ("low", "medium", "high", "xhigh", "max"), "medium")
 
-    # GPT-5.5 / GPT-5.4 families.
-    if canonical in {"gpt-5.5-pro", "gpt-5.4-pro"}:
+    # GPT-5.6 / GPT-5.5 / GPT-5.4 families.
+    if canonical in {"gpt-5.6", "gpt-5.6-sol", "gpt-5.6-mini", "gpt-5.6-nano"}:
+        return ReasoningSpec("openai", "openai_effort", ("none", "low", "medium", "high", "xhigh", "max"), "medium")
+    if canonical == "gpt-5.5-pro":
+        return ReasoningSpec("openai", "openai_effort", ("medium", "high", "xhigh"), "high")
+    if canonical == "gpt-5.4-pro":
         return ReasoningSpec("openai", "openai_effort", ("medium", "high", "xhigh"), "medium")
     if canonical in {"gpt-5.5", "gpt-5.5-mini", "gpt-5.5-nano"}:
         return ReasoningSpec("openai", "openai_effort", ("none", "low", "medium", "high", "xhigh"), "medium")
@@ -260,8 +271,14 @@ def _gemini_reasoning_spec(model: str) -> ReasoningSpec:
         return ReasoningSpec("gemini", "gemini_level", ("minimal", "low", "medium", "high"), "minimal")
     if canonical in {"gemini-3-pro", "gemini-3.0-pro"}:
         return ReasoningSpec("gemini", "gemini_level", ("low", "high"), "high")
-    if canonical.startswith("gemini-3.") and canonical.endswith("-pro"):
+    if (
+        canonical == "gemini-3.1-pro-preview-customtools"
+        or (canonical.startswith("gemini-3.") and canonical.endswith("-pro"))
+        or canonical.startswith("gemini-3.1-pro-")
+    ):
         return ReasoningSpec("gemini", "gemini_level", ("low", "medium", "high"), "high")
+    if canonical == "gemini-robotics-er-2":
+        return ReasoningSpec("gemini", "gemini_level", ("minimal", "low", "medium", "high"), "high")
     if canonical.startswith("gemini-3") and "flash" in canonical:
         return ReasoningSpec("gemini", "gemini_level", ("minimal", "low", "medium", "high"), "medium")
 
@@ -298,14 +315,27 @@ def _anthropic_reasoning_spec(model: str) -> ReasoningSpec:
             ("off", "low", "medium", "high", "xhigh", "max"),
             "medium",
         )
-    if canonical in {"claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-5"}:
+    if canonical in {"claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-5"}:
         return ReasoningSpec(
             "anthropic",
             "anthropic_adaptive",
             ("low", "medium", "high", "xhigh", "max"),
             "medium",
         )
-    if canonical in {"claude-fable-5-2", "claude-fable-5-1", "claude-mythos-5-2", "claude-sonnet-5-5"}:
+    if canonical in {
+        "claude-opus-5",
+        "claude-opus-5-0",
+        "claude-sonnet-5",
+        "claude-sonnet-5-0",
+        "claude-fable-5",
+        "claude-fable-5-0",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "claude-mythos-5",
+        "claude-mythos-5-0",
+        "claude-mythos-5-1",
+        "claude-mythos-5-2",
+    }:
         return ReasoningSpec(
             "anthropic",
             "anthropic_adaptive",

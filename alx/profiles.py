@@ -652,11 +652,9 @@ def _validate_imported_profile_fields(profile: Mapping[str, Any]) -> None:
         if key not in profile:
             continue
         level = profile[key]
-        if not isinstance(level, str) or (
-            level != "" and level not in VALID_REASONING_LEVELS
-        ):
+        if not isinstance(level, str) or level not in VALID_REASONING_LEVELS:
             raise ValueError("Profile reasoning level is invalid.")
-        if level and level != DEFAULT_REASONING_LEVEL:
+        if level != DEFAULT_REASONING_LEVEL:
             raw_model = profile.get(f"{provider}_model")
             model_id = (
                 raw_model.strip()
@@ -665,7 +663,7 @@ def _validate_imported_profile_fields(profile: Mapping[str, Any]) -> None:
             )
             if not reasoning_spec(provider, model_id).accepts(level):
                 raise ValueError(
-                    f"Profile reasoning level '{level}' is not supported for {model_id}."
+                    f"Profile reasoning level '{level}' is not supported for the selected {provider} model."
                 )
 
 

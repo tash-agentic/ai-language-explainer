@@ -105,6 +105,7 @@ class ModelPicker(QWidget):
         qconnect(self.provider.currentIndexChanged, self.switch)
         qconnect(self.model.editTextChanged, self.on_model_changed)
         qconnect(self.reasoning.currentIndexChanged, self.on_reasoning_changed)
+        qconnect(self.reasoning.activated, self.on_reasoning_changed)
         qconnect(self.refresh.clicked, self.fetch)
         qconnect(ai.hide_expensive.toggled, self.refill)
         qconnect(ai.recommended.toggled, self.refill)
