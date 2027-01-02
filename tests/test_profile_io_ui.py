@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 
 from alx.profiles import (
     CREDENTIAL_KEYS,
+    MAX_EXTRA_FIELDS,
     MAX_PROFILE_FILE_BYTES,
     PROFILE_EXPORT_FORMAT,
     PROFILE_FILE_EXTENSION,
@@ -397,6 +398,44 @@ class ConfigDialogProfileIOTests(unittest.TestCase):
             self.assertEqual(self.dialog_mod.CONFIG["gemini_key"], SYNTHETIC_GEMINI)
             self.assertEqual(self.dialog_mod.CONFIG["anthropic_key"], "test-anthropic-key")
             self.assertEqual(self.dialog_mod.CONFIG["elevenlabs_key"], "test-elevenlabs-key")
+
+    def test_import_rejects_excessive_extra_fields_and_surrogates_without_mutating(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            too_many = Path(tmp) / "too_many.json"
+            too_many.write_text(
+                json.dumps({
+                    "format": PROFILE_EXPORT_FORMAT,
+                    "schema_version": 1,
+                    "name": "Flood",
+                    "profile": {
+                        "extra_fields": [
+                            {"alias": f"f_{i}", "field": f"Col_{i}"}
+                            for i in range(MAX_EXTRA_FIELDS + 1)
+                        ]
+                    },
+                }),
+                encoding="utf-8",
+            )
+            self.file_dialog.getOpenFileName.return_value = (str(too_many), "")
+            dialog = self._make_dialog({"Default": profile_values({"note_type": "Original"})})
+            dialog.import_profile()
+            self.assertEqual(list(dialog.profiles), ["Default"])
+            self.assertEqual(dialog.profiles["Default"]["note_type"], "Original")
+            _FakeMessageBox.warning.assert_called_once()
+            dialog.show_profile.assert_not_called()
+
+            _FakeMessageBox.warning.reset_mock()
+            surrogate = Path(tmp) / "surrogate.json"
+            surrogate.write_text(
+                '{"format": "%s", "schema_version": 1, "name": "Bad", "profile": {"gpt_prompt": "Hi \\ud800"}}'
+                % PROFILE_EXPORT_FORMAT,
+                encoding="utf-8",
+            )
+            self.file_dialog.getOpenFileName.return_value = (str(surrogate), "")
+            dialog.import_profile()
+            self.assertEqual(list(dialog.profiles), ["Default"])
+            _FakeMessageBox.warning.assert_called_once()
+            dialog.show_profile.assert_not_called()
 
 
 if __name__ == "__main__":

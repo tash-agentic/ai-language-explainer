@@ -26,6 +26,8 @@ PROFILE_EXPORT_FORMAT = "tash_ai_language_explainer.profile"
 PROFILE_EXPORT_SCHEMA_VERSION = 1
 PROFILE_FILE_EXTENSION = ".alx-profile.json"
 MAX_PROFILE_FILE_BYTES = 1_048_576
+MAX_EXTRA_FIELDS = 50
+MAX_PROFILE_FIELD_LENGTH = 512
 VALID_TEXT_PROVIDERS = frozenset({"openai", "gemini", "anthropic"})
 VALID_TTS_ENGINES = frozenset({"VoiceVox", "ElevenLabs", "OpenAI TTS", "AivisSpeech"})
 VALID_OPENAI_TTS_VOICES = frozenset({
@@ -53,7 +55,7 @@ _WINDOWS_RESERVED_STEMS = frozenset({
     *(f"LPT{index}" for index in range(1, 10)),
 })
 _BOOLEAN_PROFILE_KEYS = ("disable_text_generation", "disable_audio", "hide_button")
-_STRING_PROFILE_KEYS = (
+_SHORT_STRING_PROFILE_KEYS = (
     "note_type",
     "word_field",
     "sentence_field",
@@ -62,9 +64,9 @@ _STRING_PROFILE_KEYS = (
     "openai_model",
     "gemini_model",
     "anthropic_model",
-    "gpt_prompt",
     "elevenlabs_voice_id",
 )
+_STRING_PROFILE_KEYS = (*_SHORT_STRING_PROFILE_KEYS, "gpt_prompt")
 _STYLE_ID_PROFILE_KEYS = ("aivisspeech_style_id", "voicevox_style_id")
 _IMPORTED_PROFILE_FALLBACK_NAME = "Imported Profile"
 
@@ -227,6 +229,13 @@ def profile_values(config: Mapping[str, Any] | None) -> dict[str, Any]:
     return values
 
 
+def _ensure_valid_utf8(value: str, label: str = "Profile text") -> None:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(f"{label} contains invalid Unicode characters.") from None
+
+
 def validate_profile_name(
     name: object,
     existing_names: Iterable[str] | None = None,
@@ -246,6 +255,7 @@ def validate_profile_name(
         )
     if any(ord(char) < 32 for char in cleaned):
         raise ValueError("Profile name cannot contain control characters.")
+    _ensure_valid_utf8(cleaned, "Profile name")
 
     current = current_name.strip() if isinstance(current_name, str) else None
     if existing_names is not None:
@@ -446,10 +456,31 @@ def export_profile_payload(name: str, values: Mapping[str, Any]) -> dict[str, An
     for key in _STYLE_ID_PROFILE_KEYS:
         clean_values[key] = _normalized_style_id(clean_values.get(key))
     if clean_values["extra_fields"]:
+        if len(clean_values["extra_fields"]) > MAX_EXTRA_FIELDS:
+            raise ValueError(
+                f"Profile cannot have more than {MAX_EXTRA_FIELDS} extra input fields."
+            )
         clean_values["extra_fields"] = _strip_extra_field_whitespace(
             clean_values["extra_fields"]
         )
         validate_extra_fields(clean_values["extra_fields"])
+        for entry in clean_values["extra_fields"]:
+            _ensure_valid_utf8(entry["alias"], "Extra input field")
+            _ensure_valid_utf8(entry["field"], "Extra input field")
+            if (
+                len(entry["alias"]) > MAX_PROFILE_FIELD_LENGTH
+                or len(entry["field"]) > MAX_PROFILE_FIELD_LENGTH
+            ):
+                raise ValueError(
+                    f"Profile field value cannot be longer than {MAX_PROFILE_FIELD_LENGTH} characters."
+                )
+    for key in _STRING_PROFILE_KEYS:
+        _ensure_valid_utf8(clean_values[key])
+    for key in _SHORT_STRING_PROFILE_KEYS:
+        if len(clean_values[key]) > MAX_PROFILE_FIELD_LENGTH:
+            raise ValueError(
+                f"Profile field value cannot be longer than {MAX_PROFILE_FIELD_LENGTH} characters."
+            )
     clean_values = {key: clean_values[key] for key in PROFILE_DEFAULTS}
     return {
         "format": PROFILE_EXPORT_FORMAT,
@@ -471,7 +502,11 @@ def serialize_profile(name: str, values: Mapping[str, Any]) -> str:
         )
         + "\n"
     )
-    if len(serialized.encode("utf-8")) > MAX_PROFILE_FILE_BYTES:
+    try:
+        encoded_length = len(serialized.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise ValueError("Profile contains invalid Unicode characters.") from None
+    if encoded_length > MAX_PROFILE_FILE_BYTES:
         raise ValueError("Profile is too large to export.")
     return serialized
 
@@ -509,9 +544,23 @@ def _strip_extra_field_whitespace(value: Any) -> Any:
 
 def _validate_imported_profile_fields(profile: Mapping[str, Any]) -> None:
     if "extra_fields" in profile:
-        if profile["extra_fields"] is None:
+        extra_fields = profile["extra_fields"]
+        if extra_fields is None:
             raise ValueError("Extra input fields must be a list of placeholder names and note fields.")
-        validate_extra_fields(profile["extra_fields"])
+        if isinstance(extra_fields, list) and len(extra_fields) > MAX_EXTRA_FIELDS:
+            raise ValueError(
+                f"Profile cannot have more than {MAX_EXTRA_FIELDS} extra input fields."
+            )
+        validate_extra_fields(extra_fields)
+        for entry in extra_fields:
+            alias = entry["alias"].strip()
+            field_name = entry["field"].strip()
+            _ensure_valid_utf8(alias, "Extra input field")
+            _ensure_valid_utf8(field_name, "Extra input field")
+            if len(alias) > MAX_PROFILE_FIELD_LENGTH or len(field_name) > MAX_PROFILE_FIELD_LENGTH:
+                raise ValueError(
+                    f"Profile field value cannot be longer than {MAX_PROFILE_FIELD_LENGTH} characters."
+                )
 
     if "text_provider" in profile:
         provider = profile["text_provider"]
@@ -559,8 +608,14 @@ def _validate_imported_profile_fields(profile: Mapping[str, Any]) -> None:
     for key in _STRING_PROFILE_KEYS:
         if key not in profile:
             continue
-        if not isinstance(profile[key], str):
+        value = profile[key]
+        if not isinstance(value, str):
             raise ValueError("Profile text setting is invalid.")
+        _ensure_valid_utf8(value)
+        if key in _SHORT_STRING_PROFILE_KEYS and len(value) > MAX_PROFILE_FIELD_LENGTH:
+            raise ValueError(
+                f"Profile field value cannot be longer than {MAX_PROFILE_FIELD_LENGTH} characters."
+            )
 
 
 def parse_profile_text(
@@ -572,7 +627,11 @@ def parse_profile_text(
 
     if not isinstance(text, str):
         raise ValueError("Profile file must be text.")
-    if len(text.encode("utf-8")) > MAX_PROFILE_FILE_BYTES:
+    try:
+        text_bytes = len(text.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise ValueError("Profile file must be valid UTF-8 text.") from None
+    if text_bytes > MAX_PROFILE_FILE_BYTES:
         raise ValueError("Profile file is too large.")
 
     try:
@@ -671,7 +730,9 @@ __all__ = [
     "DEFAULT_GPT_PROMPT",
     "DEFAULT_PROFILE_NAME",
     "KEY_ALIASES",
+    "MAX_EXTRA_FIELDS",
     "MAX_OPENAI_TTS_SPEED",
+    "MAX_PROFILE_FIELD_LENGTH",
     "MAX_PROFILE_FILE_BYTES",
     "MAX_PROFILE_NAME_LENGTH",
     "MIN_OPENAI_TTS_SPEED",

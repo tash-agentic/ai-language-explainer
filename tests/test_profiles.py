@@ -18,6 +18,8 @@ from alx.profiles import (
     CONFIG_DEFAULTS,
     CREDENTIAL_KEYS,
     DEFAULT_PROFILE_NAME,
+    MAX_EXTRA_FIELDS,
+    MAX_PROFILE_FIELD_LENGTH,
     MAX_PROFILE_FILE_BYTES,
     MAX_PROFILE_NAME_LENGTH,
     PROFILE_DEFAULTS,
@@ -847,6 +849,82 @@ class ProfileImportExportTests(unittest.TestCase):
             with self.subTest(null_field=field):
                 with self.assertRaises(ValueError):
                     parse_profile_text(json.dumps(doc))
+
+    def test_unpaired_surrogates_are_rejected_while_supplementary_unicode_round_trips(self):
+        # Escaped lone surrogates in JSON strings must be rejected across all string positions.
+        surrogate_cases = [
+            '{"format": "%s", "schema_version": 1, "name": "Bad\\ud800Name", "profile": {}}' % PROFILE_EXPORT_FORMAT,
+            '{"format": "%s", "schema_version": 1, "name": "Prompt", "profile": {"gpt_prompt": "Hi \\ud800"}}' % PROFILE_EXPORT_FORMAT,
+            '{"format": "%s", "schema_version": 1, "name": "Model", "profile": {"openai_model": "gpt-\\udfff"}}' % PROFILE_EXPORT_FORMAT,
+            '{"format": "%s", "schema_version": 1, "name": "Extra", "profile": {"extra_fields": [{"alias": "ctx", "field": "Bad\\ud800Field"}]}}' % PROFILE_EXPORT_FORMAT,
+        ]
+        for raw_json in surrogate_cases:
+            with self.subTest(raw_json=raw_json):
+                with self.assertRaises(ValueError):
+                    parse_profile_text(raw_json)
+
+        # Export also rejects malformed in-memory surrogates with ValueError rather than UnicodeEncodeError.
+        bad_profile = dict(FULL_PROFILE_VALUES)
+        bad_profile["gpt_prompt"] = "Bad \ud800 prompt"
+        with self.assertRaises(ValueError):
+            serialize_profile("BadPrompt", bad_profile)
+
+        # Valid supplementary Unicode (emoji, CJK Extension B) and JSON surrogate pairs round-trip cleanly.
+        supplementary = dict(FULL_PROFILE_VALUES)
+        supplementary["note_type"] = "日本語 🇯🇵 𠮷"
+        supplementary["gpt_prompt"] = "Explain {word} 😀 𠮷 in {sentence}"
+        supplementary["extra_fields"] = [{"alias": "context", "field": "メモ📝"}]
+        serialized = serialize_profile("Study 🇯🇵", supplementary)
+        name, parsed = parse_profile_text(serialized)
+        self.assertEqual(name, "Study 🇯🇵")
+        self.assertEqual(parsed["note_type"], "日本語 🇯🇵 𠮷")
+        self.assertEqual(parsed["gpt_prompt"], "Explain {word} 😀 𠮷 in {sentence}")
+        self.assertEqual(parsed["extra_fields"], [{"alias": "context", "field": "メモ📝"}])
+
+        # Explicit JSON surrogate pair (\ud83d\ude00 -> 😀) is valid Unicode and must import cleanly.
+        pair_json = '{"format": "%s", "schema_version": 1, "name": "Emoji \\ud83d\\ude00", "profile": {"gpt_prompt": "Hi \\ud83d\\ude00"}}' % PROFILE_EXPORT_FORMAT
+        pair_name, pair_values = parse_profile_text(pair_json)
+        self.assertEqual(pair_name, "Emoji 😀")
+        self.assertEqual(pair_values["gpt_prompt"], "Hi 😀")
+
+    def test_extra_fields_count_and_short_field_length_limits(self):
+        at_limit = [
+            {"alias": f"field_{i}", "field": f"Column_{i}"}
+            for i in range(MAX_EXTRA_FIELDS)
+        ]
+        ok_profile = dict(FULL_PROFILE_VALUES)
+        ok_profile["extra_fields"] = at_limit
+        serialized = serialize_profile("MaxFields", ok_profile)
+        name, parsed = parse_profile_text(serialized)
+        self.assertEqual(name, "MaxFields")
+        self.assertEqual(len(parsed["extra_fields"]), MAX_EXTRA_FIELDS)
+
+        over_limit = [
+            *at_limit,
+            {"alias": "field_extra", "field": "Column_extra"},
+        ]
+        bad_profile = dict(FULL_PROFILE_VALUES)
+        bad_profile["extra_fields"] = over_limit
+        with self.assertRaises(ValueError):
+            serialize_profile("TooMany", bad_profile)
+        bad_doc = _valid_export_document()
+        bad_doc["profile"]["extra_fields"] = over_limit
+        with self.assertRaises(ValueError):
+            parse_profile_text(json.dumps(bad_doc))
+
+        # Overlong QLineEdit-backed IDs/fields are rejected to prevent silent Qt truncation.
+        for key in ("openai_model", "elevenlabs_voice_id", "note_type"):
+            long_doc = _valid_export_document()
+            long_doc["profile"][key] = "x" * (MAX_PROFILE_FIELD_LENGTH + 1)
+            with self.subTest(overlong_key=key):
+                with self.assertRaises(ValueError):
+                    parse_profile_text(json.dumps(long_doc))
+        long_extra_doc = _valid_export_document()
+        long_extra_doc["profile"]["extra_fields"] = [
+            {"alias": "context", "field": "x" * (MAX_PROFILE_FIELD_LENGTH + 1)}
+        ]
+        with self.assertRaises(ValueError):
+            parse_profile_text(json.dumps(long_extra_doc))
 
 
 if __name__ == "__main__":
