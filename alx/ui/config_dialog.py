@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from copy import deepcopy
 import os
+from pathlib import Path
 import requests
 
 from aqt.qt import (
     QCheckBox,
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QGridLayout,
     QLabel,
@@ -31,7 +33,15 @@ from ..config import (
     save_config,
 )
 from ..logging import debug_log
-from ..profiles import profile_values, validate_profile_name
+from ..profiles import (
+    PROFILE_FILE_EXTENSION,
+    load_profile_file,
+    profile_values,
+    save_profile_file,
+    suggested_profile_filename,
+    unique_profile_name,
+    validate_profile_name,
+)
 from ..updates import manual_update_action
 from .ai_settings import AISettings, ModelPicker
 from .settings_layout import SettingsTabs, VoicePicker, apply_style, choice, heading, hint
@@ -42,6 +52,8 @@ from ...api_handler import (
     check_voicevox_running,
     get_aivisspeech_voices,
 )
+
+PROFILE_FILE_FILTER = "AI Language Explainer Profiles (*.alx-profile.json *.json);;All Files (*)"
 
 
 class ConfigDialog(QDialog):
@@ -114,9 +126,15 @@ class ConfigDialog(QDialog):
         self.delete_button.setObjectName("delete")
         qconnect(self.delete_button.clicked, self.delete_profile)
         actions.addWidget(self.delete_button, 1, 1)
+        self.import_button = QPushButton("Import…")
+        qconnect(self.import_button.clicked, self.import_profile)
+        actions.addWidget(self.import_button, 2, 0)
+        self.export_button = QPushButton("Export…")
+        qconnect(self.export_button.clicked, self.export_profile)
+        actions.addWidget(self.export_button, 2, 1)
         layout.addLayout(actions)
         layout.addWidget(hint(
-            "Save activates this profile and keeps all edits. Keys, model filters and updates are shared."
+            "Save activates this profile and keeps all edits. Profile files exclude API keys. Keys, model filters and updates are shared."
         ))
         layout.addWidget(heading("UI Preferences"))
         self.hide_button_checkbox = QCheckBox("Hide review button")
@@ -345,6 +363,83 @@ class ConfigDialog(QDialog):
         if QMessageBox.question(self, "Delete profile", f"Delete “{self.active}” when you save?") == QMessageBox.StandardButton.Yes:
             del self.profiles[self.active]
             self.show_profile(next(iter(self.profiles)))
+
+    def export_profile(self):
+        if not self.capture_profile():
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export profile", suggested_profile_filename(self.active), PROFILE_FILE_FILTER
+        )
+        if not path:
+            return
+        raw_target = Path(path)
+        target = raw_target
+        if not target.suffix:
+            target = target.with_name(target.name + PROFILE_FILE_EXTENSION)
+        if target != raw_target and target.exists():
+            if (
+                QMessageBox.question(
+                    self,
+                    "Overwrite file",
+                    f"“{target.name}” already exists. Replace it?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
+                return
+        try:
+            save_profile_file(target, self.active, self.profiles[self.active])
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, "Export profile", f"Could not export profile: {error}")
+            return
+        QMessageBox.information(self, "Profile exported", f"Exported “{self.active}” without API keys.")
+
+    def import_profile(self):
+        if not self.capture_profile():
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Import profile", "", PROFILE_FILE_FILTER)
+        if not path:
+            return
+        try:
+            imported_name, imported_values = load_profile_file(path)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Import profile", str(error))
+            return
+        existing = next((n for n in self.profiles if n.casefold() == imported_name.casefold()), None)
+        if existing is not None:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setWindowTitle("Profile already exists")
+            box.setText(f"A profile named “{existing}” already exists. Import as a new profile or replace it?")
+            as_new_button = box.addButton("Import as new", QMessageBox.ButtonRole.AcceptRole)
+            replace_button = box.addButton("Replace", QMessageBox.ButtonRole.DestructiveRole)
+            cancel_button = box.addButton(QMessageBox.StandardButton.Cancel)
+            box.setDefaultButton(as_new_button)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked == replace_button:
+                target_name = existing
+            elif clicked == as_new_button:
+                suggested = unique_profile_name(imported_name, self.profiles)
+                chosen, accepted = QInputDialog.getText(self, "Import profile", "Profile name", text=suggested)
+                if not accepted:
+                    return
+                try:
+                    target_name = validate_profile_name(chosen, self.profiles)
+                except ValueError as error:
+                    QMessageBox.warning(self, "Profile name", str(error))
+                    return
+            else:
+                return
+        else:
+            target_name = imported_name
+        self.profiles[target_name] = imported_values
+        self.show_profile(target_name)
+        QMessageBox.information(
+            self, "Profile imported",
+            f"Imported “{target_name}”. API keys were not changed. Click Save to keep it.",
+        )
 
     def save_and_close(self):
         if not self.capture_profile():

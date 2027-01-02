@@ -9,6 +9,7 @@ Deep technical reference for `tash-agentic/ai-language-explainer`. Loaded on dem
 - Persist `update_channel` as `stable` or `nightly` (migrating legacy `beta` to `nightly`). Treat missing or invalid values as `stable`, including upgrades. Follow the saved channel for automatic and manual checks, independent of the installed version string. Stable offers newer stable releases. Nightly is an explicit testing opt-in and offers newer nightly or stable releases. Offer only a newer version. Require user confirmation before install.
 - Keep the compact Kioku control above the answer controls in normal document flow. Remeasure after insertion. One tap fills missing enabled outputs. Existing outputs require explicit replacement consent.
 - Keep credentials, cost filtering and release channel at the top level. Whitelist profile keys, load legacy flat settings into Default and only commit profile edits on Save. Preserve the shared CONFIG object for existing imports.
+- Profile export/import uses versioned JSON format `tash_ai_language_explainer.profile` (schema v1, `.alx-profile.json`), exports and imports only allowlisted profile keys (never API keys or shared top-level settings), validates imported values strictly, and keeps imported profiles uncommitted until Save.
 - Route batch and review through the same prompt and provider code. Validate output mappings before generation. Preserve manually entered model IDs across refreshes and profile switches.
 
 ## 2. Key File Map
