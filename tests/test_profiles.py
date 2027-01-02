@@ -59,6 +59,9 @@ FULL_PROFILE_VALUES = {
     "openai_model": "gpt-custom",
     "gemini_model": "gemini-custom",
     "anthropic_model": "claude-custom",
+    "openai_reasoning_level": "xhigh",
+    "gemini_reasoning_level": "high",
+    "anthropic_reasoning_level": "medium",
     "gpt_prompt": "「{word}」を、文脈「{sentence}」と {context} を使って説明して。",
     "disable_text_generation": True,
     "disable_audio": True,
@@ -421,7 +424,7 @@ class ConfigProfileLoadTests(unittest.TestCase):
 
 class ProfileImportExportTests(unittest.TestCase):
     def test_full_round_trip_preserves_all_profile_keys(self):
-        self.assertEqual(len(PROFILE_KEYS), 20)
+        self.assertEqual(len(PROFILE_KEYS), 23)
         self.assertEqual(set(FULL_PROFILE_VALUES), set(PROFILE_KEYS))
 
         payload = export_profile_payload("  Japanese  ", FULL_PROFILE_VALUES)
@@ -570,6 +573,31 @@ class ProfileImportExportTests(unittest.TestCase):
             {"extra_fields": [{"alias": "word", "field": "Notes"}]},
             {"extra_fields": [{"alias": "context", "field": ""}]},
             {"text_provider": "local-llm"},
+            {"openai_reasoning_level": ""},
+            {"openai_reasoning_level": "turbo"},
+            {"gemini_reasoning_level": "HIGH"},
+            {"anthropic_reasoning_level": 2},
+            {"openai_model": "gpt-4.1", "openai_reasoning_level": "dynamic"},
+            {"openai_model": "gpt-6.1-sol", "openai_reasoning_level": "none"},
+            {"openai_model": "gpt-6-sol", "openai_reasoning_level": "minimal"},
+            {"openai_model": "gpt-5.6", "openai_reasoning_level": "minimal"},
+            {"openai_model": "gpt-5.6-terra", "openai_reasoning_level": "minimal"},
+            {"openai_model": "gpt-5.6-luna", "openai_reasoning_level": "minimal"},
+            {"openai_model": "gpt-6.2-astra", "openai_reasoning_level": "none"},
+            {"openai_model": "gpt-5.5-pro", "openai_reasoning_level": "low"},
+            {"gemini_model": "gemini-2.5-pro", "gemini_reasoning_level": "off"},
+            {"gemini_model": "gemini-3.8-flash", "gemini_reasoning_level": "minimal"},
+            {"gemini_model": "gemini-3.1-pro-preview-customtools", "gemini_reasoning_level": "xhigh"},
+            {"gemini_model": "gemini-robotics-er-2-preview", "gemini_reasoning_level": "xhigh"},
+            {"anthropic_model": "claude-sonnet-5-6", "anthropic_reasoning_level": "off"},
+            {"anthropic_model": "claude-sonnet-5-6", "anthropic_reasoning_level": "between_tools"},
+            {"anthropic_model": "claude-sonnet-5-5", "anthropic_reasoning_level": "off"},
+            {"anthropic_model": "claude-fable-5", "anthropic_reasoning_level": "off"},
+            {"anthropic_model": "claude-fable-5-1", "anthropic_reasoning_level": "off"},
+            {"anthropic_model": "claude-mythos-5", "anthropic_reasoning_level": "off"},
+            {"anthropic_model": "claude-mythos-5-1", "anthropic_reasoning_level": "off"},
+            {"anthropic_model": "claude-mythos-preview", "anthropic_reasoning_level": "xhigh"},
+            {"anthropic_model": "claude-mythos-preview", "anthropic_reasoning_level": "off"},
             {"tts_engine": "Festival"},
             {"openai_tts_voice": "robot"},
             {"openai_tts_speed": 0.1},
@@ -607,15 +635,39 @@ class ProfileImportExportTests(unittest.TestCase):
         self.assertEqual(values["explanation_field"], "Meaning")
         self.assertEqual(values["explanation_audio_field"], "Audio")
         self.assertEqual(values["voicevox_style_id"], 8)
+        self.assertEqual(values["openai_reasoning_level"], "default")
+        self.assertEqual(values["gemini_reasoning_level"], "default")
+        self.assertEqual(values["anthropic_reasoning_level"], "default")
         self.assertNotIn("explaination_field", values)
         self.assertNotIn("voicevox_default_speaker_id", values)
 
         exported = export_profile_payload("Legacy", {
             "explaination_field": "Notes",
             "voicevox_default_speaker_id": 4,
+            "openai_reasoning_level": "  HIGH ",
+            "gemini_reasoning_level": "invalid-level",
+            "anthropic_model": "claude-sonnet-5-6",
+            "anthropic_reasoning_level": "off",
         })
         self.assertEqual(exported["profile"]["explanation_field"], "Notes")
         self.assertEqual(exported["profile"]["voicevox_style_id"], 4)
+        self.assertEqual(exported["profile"]["openai_reasoning_level"], "high")
+        self.assertEqual(exported["profile"]["gemini_reasoning_level"], "default")
+        self.assertEqual(exported["profile"]["anthropic_reasoning_level"], "default")
+
+        for model_id, level in (
+            ("claude-opus-5", "off"),
+            ("claude-sonnet-5", "off"),
+            ("claude-sonnet-5-5", "between_tools"),
+            ("claude-opus-4-5", "high"),
+        ):
+            with self.subTest(model=model_id, level=level):
+                text = serialize_profile("Claude", {
+                    "anthropic_model": model_id,
+                    "anthropic_reasoning_level": level,
+                })
+                _, reimported = parse_profile_text(text)
+                self.assertEqual(reimported["anthropic_reasoning_level"], level)
 
     def test_missing_name_falls_back_to_filename_or_imported_profile(self):
         document = _valid_export_document()

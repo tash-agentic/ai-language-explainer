@@ -13,12 +13,48 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from .models import (
+    DEFAULT_REASONING_LEVEL,
+    VALID_REASONING_LEVELS,
+    ReasoningSpec,
+    normalize_reasoning_level,
+    reasoning_spec,
+)
+
 PROVIDERS = ("openai", "anthropic", "gemini")
 TIMEOUT_SECONDS = 60
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_LIST_PAGES = 50
 ANTHROPIC_VERSION = "2023-06-01"
 ANTHROPIC_MAX_TOKENS = 4096
+DEFAULT_MAX_OUTPUT_TOKENS = 4096
+_OPENAI_MAX_OUTPUT_TOKENS = {
+    "none": 4096,
+    "minimal": 8192,
+    "low": 8192,
+    "medium": 16384,
+    "high": 32768,
+    "xhigh": 32768,
+    "max": 32768,
+}
+# Cap synchronous Anthropic max_tokens at 16,384 to bound cost and latency within
+# our 60s stdlib urllib timeout for concise explanations (and stay below the ~21k
+# non-streaming threshold used by Anthropic SDKs).
+_ANTHROPIC_ADAPTIVE_MAX_TOKENS = {
+    "off": 4096,
+    "low": 8192,
+    "medium": 12288,
+    "high": 16384,
+    "xhigh": 16384,
+    "max": 16384,
+}
+_GEMINI_LEVEL_MAX_OUTPUT_TOKENS = {
+    "minimal": 8192,
+    "low": 8192,
+    "medium": 16384,
+    "high": 32768,
+    "xhigh": 32768,
+}
 USER_AGENT = "ai-language-explainer"
 
 OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
@@ -98,18 +134,25 @@ class _RejectRedirects(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_RejectRedirects)
 
 
-def generate_text(provider: str, api_key: str, model: str, prompt: str) -> str:
+def generate_text(
+    provider: str,
+    api_key: str,
+    model: str,
+    prompt: str,
+    reasoning_level: str | None = None,
+) -> str:
     """Return model text for one prompt. Raises ValueError or RuntimeError."""
 
     provider_id = _require_provider(provider)
     key = _require_secret(api_key)
     model_id = _require_model(provider_id, model)
     text = _require_prompt(prompt)
+    level, spec = _require_reasoning(provider_id, model_id, reasoning_level)
     if provider_id == "openai":
-        return _generate_openai(key, model_id, text)
+        return _generate_openai(key, model_id, text, level)
     if provider_id == "anthropic":
-        return _generate_anthropic(key, model_id, text)
-    return _generate_gemini(key, model_id, text)
+        return _generate_anthropic(key, model_id, text, level, spec)
+    return _generate_gemini(key, model_id, text, level, spec)
 
 
 def list_models(provider: str, api_key: str) -> list[str]:
@@ -159,52 +202,97 @@ def _require_model(provider: str, model: Any) -> str:
     return model_id
 
 
-def _generate_openai(api_key: str, model: str, prompt: str) -> str:
+def _require_reasoning(provider: str, model: str, reasoning_level: Any) -> tuple[str, ReasoningSpec]:
+    spec = reasoning_spec(provider, model)
+    if reasoning_level is None:
+        return DEFAULT_REASONING_LEVEL, spec
+    if not isinstance(reasoning_level, str):
+        raise ValueError("Unsupported reasoning level")
+    level = normalize_reasoning_level(reasoning_level)
+    if level == DEFAULT_REASONING_LEVEL:
+        return level, spec
+    if level not in VALID_REASONING_LEVELS:
+        raise ValueError("Unsupported reasoning level")
+    if not spec.accepts(level):
+        raise ValueError(f"Reasoning level '{level}' is not supported for {model}")
+    return level, spec
+
+
+def _generate_openai(
+    api_key: str,
+    model: str,
+    prompt: str,
+    reasoning_level: str = DEFAULT_REASONING_LEVEL,
+) -> str:
     headers = _openai_headers(api_key)
     if _openai_prefers_chat(model):
         try:
-            payload = _http("POST", OPENAI_CHAT_URL, headers, _openai_chat_body(model, prompt))
+            payload = _http(
+                "POST",
+                OPENAI_CHAT_URL,
+                headers,
+                _openai_chat_body(model, prompt, reasoning_level),
+            )
             return _openai_chat_text(payload)
         except _HttpStatus as err:
             if _should_retry_openai_responses(err):
                 payload = _openai_http(
-                    OPENAI_RESPONSES_URL, headers, _openai_responses_body(model, prompt)
+                    OPENAI_RESPONSES_URL,
+                    headers,
+                    _openai_responses_body(model, prompt, reasoning_level),
                 )
                 return _openai_responses_text(payload)
             raise _public_http_error("OpenAI", err) from None
     try:
         payload = _http(
-            "POST", OPENAI_RESPONSES_URL, headers, _openai_responses_body(model, prompt)
+            "POST",
+            OPENAI_RESPONSES_URL,
+            headers,
+            _openai_responses_body(model, prompt, reasoning_level),
         )
         return _openai_responses_text(payload)
     except _HttpStatus as err:
         if _should_retry_openai_chat(err):
-            payload = _openai_http(OPENAI_CHAT_URL, headers, _openai_chat_body(model, prompt))
+            payload = _openai_http(
+                OPENAI_CHAT_URL,
+                headers,
+                _openai_chat_body(model, prompt, reasoning_level),
+            )
             return _openai_chat_text(payload)
         raise _public_http_error("OpenAI", err) from None
 
 
-def _generate_anthropic(api_key: str, model: str, prompt: str) -> str:
+def _generate_anthropic(
+    api_key: str,
+    model: str,
+    prompt: str,
+    reasoning_level: str = DEFAULT_REASONING_LEVEL,
+    spec: ReasoningSpec | None = None,
+) -> str:
+    active_spec = spec if spec is not None else reasoning_spec("anthropic", model)
     payload = _post_json(
         ANTHROPIC_MESSAGES_URL,
         _anthropic_headers(api_key),
-        {
-            "model": model,
-            "max_tokens": ANTHROPIC_MAX_TOKENS,
-            "messages": [{"role": "user", "content": prompt}],
-        },
+        _anthropic_body(model, prompt, reasoning_level, active_spec),
         "Anthropic",
     )
     return _anthropic_text(payload)
 
 
-def _generate_gemini(api_key: str, model: str, prompt: str) -> str:
+def _generate_gemini(
+    api_key: str,
+    model: str,
+    prompt: str,
+    reasoning_level: str = DEFAULT_REASONING_LEVEL,
+    spec: ReasoningSpec | None = None,
+) -> str:
+    active_spec = spec if spec is not None else reasoning_spec("gemini", model)
     quoted = urllib.parse.quote(model, safe=".-_:")
     url = f"{GEMINI_MODELS_URL}/{quoted}:generateContent"
     payload = _post_json(
         url,
         _gemini_headers(api_key),
-        {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 4096}},
+        _gemini_body(prompt, reasoning_level, active_spec),
         "Gemini",
     )
     return _gemini_text(payload)
@@ -318,12 +406,98 @@ def _gemini_headers(api_key: str) -> dict[str, str]:
     }
 
 
-def _openai_responses_body(model: str, prompt: str) -> dict[str, Any]:
-    return {"model": model, "input": prompt, "store": False, "max_output_tokens": 4096}
+def _openai_responses_body(
+    model: str,
+    prompt: str,
+    reasoning_level: str = DEFAULT_REASONING_LEVEL,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "model": model,
+        "input": prompt,
+        "store": False,
+        "max_output_tokens": DEFAULT_MAX_OUTPUT_TOKENS,
+    }
+    if reasoning_level != DEFAULT_REASONING_LEVEL:
+        body["reasoning"] = {"effort": reasoning_level}
+        body["max_output_tokens"] = _OPENAI_MAX_OUTPUT_TOKENS.get(reasoning_level, 16384)
+    return body
 
 
-def _openai_chat_body(model: str, prompt: str) -> dict[str, Any]:
-    return {"model": model, "messages": [{"role": "user", "content": prompt}]}
+def _openai_chat_body(
+    model: str,
+    prompt: str,
+    reasoning_level: str = DEFAULT_REASONING_LEVEL,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {"model": model, "messages": [{"role": "user", "content": prompt}]}
+    if reasoning_level != DEFAULT_REASONING_LEVEL:
+        body["reasoning_effort"] = reasoning_level
+    return body
+
+
+def _anthropic_body(
+    model: str,
+    prompt: str,
+    reasoning_level: str,
+    spec: ReasoningSpec,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "model": model,
+        "max_tokens": ANTHROPIC_MAX_TOKENS,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    if reasoning_level == DEFAULT_REASONING_LEVEL:
+        return body
+    if spec.mode == "anthropic_adaptive":
+        if reasoning_level == "off":
+            body["thinking"] = {"type": "disabled"}
+        elif reasoning_level == "between_tools":
+            body["thinking"] = {"type": "between_tools"}
+        else:
+            body["thinking"] = {"type": "adaptive"}
+            body["output_config"] = {"effort": reasoning_level}
+            body["max_tokens"] = _ANTHROPIC_ADAPTIVE_MAX_TOKENS.get(reasoning_level, 12288)
+        return body
+    if spec.mode in {"anthropic_budget", "anthropic_budget_effort"}:
+        if reasoning_level == "off":
+            body["thinking"] = {"type": "disabled"}
+        else:
+            budget = spec.budgets[reasoning_level]
+            body["thinking"] = {"type": "enabled", "budget_tokens": budget}
+            body["max_tokens"] = budget + ANTHROPIC_MAX_TOKENS
+            if spec.mode == "anthropic_budget_effort":
+                body["output_config"] = {"effort": reasoning_level}
+    return body
+
+
+def _gemini_budget_max_output_tokens(reasoning_level: str, budget: int) -> int:
+    if reasoning_level == "off":
+        return DEFAULT_MAX_OUTPUT_TOKENS
+    if reasoning_level == "low":
+        return 8192
+    if reasoning_level in {"medium", "dynamic"}:
+        return 16384
+    return 40960 if budget >= 32768 else 32768
+
+
+def _gemini_body(
+    prompt: str,
+    reasoning_level: str,
+    spec: ReasoningSpec,
+) -> dict[str, Any]:
+    generation_config: dict[str, Any] = {"maxOutputTokens": DEFAULT_MAX_OUTPUT_TOKENS}
+    if reasoning_level != DEFAULT_REASONING_LEVEL:
+        if spec.mode == "gemini_level":
+            generation_config["thinkingConfig"] = {"thinkingLevel": reasoning_level.upper()}
+            generation_config["maxOutputTokens"] = _GEMINI_LEVEL_MAX_OUTPUT_TOKENS.get(
+                reasoning_level, 16384
+            )
+        elif spec.mode == "gemini_budget":
+            budget = spec.budgets[reasoning_level]
+            generation_config["thinkingConfig"] = {"thinkingBudget": budget}
+            generation_config["maxOutputTokens"] = _gemini_budget_max_output_tokens(
+                reasoning_level, budget
+            )
+    return {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": generation_config}
 
 
 def _openai_prefers_chat(model: str) -> bool:

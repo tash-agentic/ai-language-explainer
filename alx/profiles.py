@@ -16,6 +16,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from .models import DEFAULT_REASONING_LEVEL, VALID_REASONING_LEVELS, reasoning_spec
 from .prompts import validate_extra_fields
 
 
@@ -67,6 +68,11 @@ _SHORT_STRING_PROFILE_KEYS = (
     "elevenlabs_voice_id",
 )
 _STRING_PROFILE_KEYS = (*_SHORT_STRING_PROFILE_KEYS, "gpt_prompt")
+_REASONING_LEVEL_PROFILE_KEYS = (
+    "openai_reasoning_level",
+    "gemini_reasoning_level",
+    "anthropic_reasoning_level",
+)
 _STYLE_ID_PROFILE_KEYS = ("aivisspeech_style_id", "voicevox_style_id")
 _IMPORTED_PROFILE_FALLBACK_NAME = "Imported Profile"
 
@@ -113,6 +119,9 @@ PROFILE_DEFAULTS: dict[str, Any] = {
     "openai_model": "gpt-6-luna",
     "gemini_model": "gemini-3.8-flash",
     "anthropic_model": "claude-haiku-5-5",
+    "openai_reasoning_level": DEFAULT_REASONING_LEVEL,
+    "gemini_reasoning_level": DEFAULT_REASONING_LEVEL,
+    "anthropic_reasoning_level": DEFAULT_REASONING_LEVEL,
     "gpt_prompt": DEFAULT_GPT_PROMPT,
     "disable_text_generation": False,
     "disable_audio": False,
@@ -206,6 +215,12 @@ def _profile_value(key: str, source: Mapping[str, Any]) -> Any:
     value = source[key]
     if key == "extra_fields":
         return _copy_extra_fields(value)
+    if key in _REASONING_LEVEL_PROFILE_KEYS:
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            if cleaned in VALID_REASONING_LEVELS:
+                return cleaned
+        return DEFAULT_REASONING_LEVEL
     if isinstance(default, bool):
         return value if isinstance(value, bool) else default
     if isinstance(default, str):
@@ -453,6 +468,18 @@ def export_profile_payload(name: str, values: Mapping[str, Any]) -> dict[str, An
         clean_values["tts_engine"] = PROFILE_DEFAULTS["tts_engine"]
     if clean_values["openai_tts_voice"] not in VALID_OPENAI_TTS_VOICES:
         clean_values["openai_tts_voice"] = PROFILE_DEFAULTS["openai_tts_voice"]
+    for provider, key in (
+        ("openai", "openai_reasoning_level"),
+        ("gemini", "gemini_reasoning_level"),
+        ("anthropic", "anthropic_reasoning_level"),
+    ):
+        level = clean_values[key]
+        normalized = level.strip().lower() if isinstance(level, str) else ""
+        model_id = clean_values.get(f"{provider}_model") or PROFILE_DEFAULTS[f"{provider}_model"]
+        if normalized in VALID_REASONING_LEVELS and reasoning_spec(provider, model_id).accepts(normalized):
+            clean_values[key] = normalized
+        else:
+            clean_values[key] = DEFAULT_REASONING_LEVEL
     for key in _STYLE_ID_PROFILE_KEYS:
         clean_values[key] = _normalized_style_id(clean_values.get(key))
     if clean_values["extra_fields"]:
@@ -617,6 +644,28 @@ def _validate_imported_profile_fields(profile: Mapping[str, Any]) -> None:
                 f"Profile field value cannot be longer than {MAX_PROFILE_FIELD_LENGTH} characters."
             )
 
+    for provider, key in (
+        ("openai", "openai_reasoning_level"),
+        ("gemini", "gemini_reasoning_level"),
+        ("anthropic", "anthropic_reasoning_level"),
+    ):
+        if key not in profile:
+            continue
+        level = profile[key]
+        if not isinstance(level, str) or level not in VALID_REASONING_LEVELS:
+            raise ValueError("Profile reasoning level is invalid.")
+        if level != DEFAULT_REASONING_LEVEL:
+            raw_model = profile.get(f"{provider}_model")
+            model_id = (
+                raw_model.strip()
+                if isinstance(raw_model, str) and raw_model.strip()
+                else PROFILE_DEFAULTS[f"{provider}_model"]
+            )
+            if not reasoning_spec(provider, model_id).accepts(level):
+                raise ValueError(
+                    f"Profile reasoning level '{level}' is not supported for the selected {provider} model."
+                )
+
 
 def parse_profile_text(
     text: str,
@@ -729,6 +778,7 @@ __all__ = [
     "CREDENTIAL_KEYS",
     "DEFAULT_GPT_PROMPT",
     "DEFAULT_PROFILE_NAME",
+    "DEFAULT_REASONING_LEVEL",
     "KEY_ALIASES",
     "MAX_EXTRA_FIELDS",
     "MAX_OPENAI_TTS_SPEED",
@@ -744,6 +794,7 @@ __all__ = [
     "SHARED_DEFAULTS",
     "SHARED_KEYS",
     "VALID_OPENAI_TTS_VOICES",
+    "VALID_REASONING_LEVELS",
     "VALID_TEXT_PROVIDERS",
     "VALID_TTS_ENGINES",
     "apply_active_profile",

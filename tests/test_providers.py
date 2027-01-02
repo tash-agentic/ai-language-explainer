@@ -441,6 +441,262 @@ class ProviderAdapterTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             providers._http("GET", "http://api.openai.com/v1/models", {}, None)
 
+    def test_openai_reasoning_effort_responses_and_chat_fallback(self):
+        captured = {}
+
+        def fake_http(method, url, headers, body):
+            captured.update(url=url, body=body)
+            return {
+                "status": "completed",
+                "output": [{"type": "message", "content": [{"type": "output_text", "text": "Cat."}]}],
+            }
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            text = providers.generate_text(
+                "openai", SECRET, "gpt-6.3-astra", PROMPT, reasoning_level="xhigh"
+            )
+        self.assertEqual(text, "Cat.")
+        self.assertEqual(captured["body"]["reasoning"], {"effort": "xhigh"})
+        self.assertEqual(captured["body"]["max_output_tokens"], 32768)
+
+        captured.clear()
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "openai", SECRET, "gpt-6-luna", PROMPT, reasoning_level="none"
+            )
+        self.assertEqual(captured["body"]["reasoning"], {"effort": "none"})
+        self.assertEqual(captured["body"]["max_output_tokens"], 4096)
+
+        # Fallback to Chat Completions preserves reasoning_effort.
+        bodies = []
+
+        def fake_fallback(method, url, headers, body):
+            bodies.append((url, body))
+            if url == providers.OPENAI_RESPONSES_URL:
+                raise providers._HttpStatus(404, {"error": {"message": "Use v1/chat/completions"}})
+            return {"choices": [{"message": {"content": "Fallback cat."}}]}
+
+        with patch.object(providers, "_http", side_effect=fake_fallback):
+            text = providers.generate_text(
+                "openai", SECRET, "gpt-5", PROMPT, reasoning_level="minimal"
+            )
+        self.assertEqual(text, "Fallback cat.")
+        self.assertEqual(bodies[0][1]["reasoning"], {"effort": "minimal"})
+        self.assertEqual(bodies[1][1]["reasoning_effort"], "minimal")
+
+    def test_gemini_thinking_level_and_budget_wire_formats(self):
+        captured = {}
+
+        def fake_http(method, url, headers, body):
+            captured.update(url=url, body=body)
+            return {
+                "candidates": [{
+                    "finishReason": "STOP",
+                    "content": {"parts": [{"text": "Gemini cat."}]},
+                }],
+            }
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "gemini", SECRET, "gemini-3.8-flash", PROMPT, reasoning_level="high"
+            )
+        self.assertEqual(
+            captured["body"]["generationConfig"]["thinkingConfig"],
+            {"thinkingLevel": "HIGH"},
+        )
+        self.assertEqual(captured["body"]["generationConfig"]["maxOutputTokens"], 32768)
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "gemini", SECRET, "gemini-2.5-flash", PROMPT, reasoning_level="off"
+            )
+        self.assertEqual(
+            captured["body"]["generationConfig"]["thinkingConfig"],
+            {"thinkingBudget": 0},
+        )
+        self.assertEqual(captured["body"]["generationConfig"]["maxOutputTokens"], 4096)
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "gemini", SECRET, "gemini-2.5-flash", PROMPT, reasoning_level="dynamic"
+            )
+        self.assertEqual(
+            captured["body"]["generationConfig"]["thinkingConfig"],
+            {"thinkingBudget": -1},
+        )
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "gemini", SECRET, "gemini-2.5-pro", PROMPT, reasoning_level="high"
+            )
+        self.assertEqual(
+            captured["body"]["generationConfig"]["thinkingConfig"],
+            {"thinkingBudget": 32768},
+        )
+        self.assertEqual(captured["body"]["generationConfig"]["maxOutputTokens"], 40960)
+
+    def test_anthropic_adaptive_and_budget_wire_formats(self):
+        captured = {}
+
+        def fake_http(method, url, headers, body):
+            captured.update(url=url, body=body)
+            return {"content": [{"type": "text", "text": "Claude cat."}], "stop_reason": "end_turn"}
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-opus-5-6", PROMPT, reasoning_level="xhigh"
+            )
+        self.assertEqual(captured["body"]["thinking"], {"type": "adaptive"})
+        self.assertEqual(captured["body"]["output_config"], {"effort": "xhigh"})
+        self.assertEqual(captured["body"]["max_tokens"], 16384)
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-haiku-5-5", PROMPT, reasoning_level="off"
+            )
+        self.assertEqual(captured["body"]["thinking"], {"type": "disabled"})
+        self.assertNotIn("output_config", captured["body"])
+        self.assertEqual(captured["body"]["max_tokens"], 4096)
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-opus-4-7", PROMPT, reasoning_level="off"
+            )
+        self.assertEqual(captured["body"]["thinking"], {"type": "disabled"})
+        self.assertNotIn("output_config", captured["body"])
+        self.assertEqual(captured["body"]["max_tokens"], 4096)
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-opus-5", PROMPT, reasoning_level="off"
+            )
+        self.assertEqual(captured["body"]["thinking"], {"type": "disabled"})
+        self.assertNotIn("output_config", captured["body"])
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-sonnet-5", PROMPT, reasoning_level="off"
+            )
+        self.assertEqual(captured["body"]["thinking"], {"type": "disabled"})
+        self.assertNotIn("output_config", captured["body"])
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-sonnet-5-5", PROMPT, reasoning_level="between_tools"
+            )
+        self.assertEqual(captured["body"]["thinking"], {"type": "between_tools"})
+        self.assertNotIn("output_config", captured["body"])
+        self.assertEqual(captured["body"]["max_tokens"], 4096)
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-opus-4-5", PROMPT, reasoning_level="low"
+            )
+        self.assertEqual(
+            captured["body"]["thinking"],
+            {"type": "enabled", "budget_tokens": 1024},
+        )
+        self.assertEqual(captured["body"]["output_config"], {"effort": "low"})
+        self.assertEqual(captured["body"]["max_tokens"], 5120)
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-opus-4-5", PROMPT, reasoning_level="high"
+            )
+        self.assertEqual(
+            captured["body"]["thinking"],
+            {"type": "enabled", "budget_tokens": 12288},
+        )
+        self.assertEqual(captured["body"]["output_config"], {"effort": "high"})
+        self.assertEqual(captured["body"]["max_tokens"], 16384)
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-opus-4-5", PROMPT, reasoning_level="off"
+            )
+        self.assertEqual(captured["body"]["thinking"], {"type": "disabled"})
+        self.assertNotIn("output_config", captured["body"])
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-haiku-4-5", PROMPT, reasoning_level="medium"
+            )
+        self.assertEqual(
+            captured["body"]["thinking"],
+            {"type": "enabled", "budget_tokens": 4096},
+        )
+        self.assertNotIn("output_config", captured["body"])
+        self.assertEqual(captured["body"]["max_tokens"], 8192)
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-haiku-4-5", PROMPT, reasoning_level="off"
+            )
+        self.assertEqual(captured["body"]["thinking"], {"type": "disabled"})
+        self.assertNotIn("output_config", captured["body"])
+
+    def test_unsupported_reasoning_levels_fail_before_network_call(self):
+        invalid_cases = [
+            ("openai", "gpt-4.1", "low"),
+            ("openai", "gpt-6.1-sol", "none"),
+            ("openai", "gpt-6-sol", "minimal"),
+            ("openai", "gpt-5.6", "minimal"),
+            ("openai", "gpt-5.6-sol", "minimal"),
+            ("openai", "gpt-5.6-terra", "minimal"),
+            ("openai", "gpt-5.6-luna", "minimal"),
+            ("openai", "gpt-6.2-sol", "none"),
+            ("openai", "gpt-6.2-astra", "none"),
+            ("openai", "gpt-5.5-pro", "low"),
+            ("openai", "gpt-5.4", "minimal"),
+            ("openai", "gpt-5", "xhigh"),
+            ("openai", "gpt-5-pro", "low"),
+            ("gemini", "gemini-3.8-flash", "minimal"),
+            ("gemini", "gemini-3.1-pro-preview-customtools", "xhigh"),
+            ("gemini", "gemini-robotics-er-2-preview", "xhigh"),
+            ("gemini", "gemini-2.5-pro", "off"),
+            ("gemini", "gemini-2.0-flash", "low"),
+            ("anthropic", "claude-sonnet-5-6", "off"),
+            ("anthropic", "claude-sonnet-5-6", "between_tools"),
+            ("anthropic", "claude-sonnet-5-5", "off"),
+            ("anthropic", "claude-fable-5", "off"),
+            ("anthropic", "claude-fable-5-1", "off"),
+            ("anthropic", "claude-mythos-5", "off"),
+            ("anthropic", "claude-mythos-5-1", "off"),
+            ("anthropic", "claude-mythos-preview", "off"),
+            ("anthropic", "claude-mythos-preview", "xhigh"),
+            ("anthropic", "claude-sonnet-4-6", "xhigh"),
+            ("anthropic", "claude-opus-4-5", "xhigh"),
+            ("anthropic", "claude-haiku-4-5", "max"),
+            ("anthropic", "claude-3-5-sonnet-20241022", "low"),
+            ("openai", "gpt-6-luna", "turbo"),
+            ("openai", "gpt-6-luna", 123),
+        ]
+        for provider, model, level in invalid_cases:
+            with self.subTest(provider=provider, model=model, level=level):
+                with patch.object(providers, "_http") as http_mock:
+                    with self.assertRaises(ValueError):
+                        providers.generate_text(provider, SECRET, model, PROMPT, reasoning_level=level)
+                    http_mock.assert_not_called()
+
+    def test_default_reasoning_omits_reasoning_fields_for_all_providers(self):
+        for provider, model, response in (
+            ("openai", "gpt-6-luna", {"status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": "ok"}]}]}),
+            ("anthropic", "claude-opus-5-6", {"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn"}),
+            ("gemini", "gemini-3.8-flash", {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "ok"}]}}]}),
+        ):
+            captured = {}
+
+            def fake_http(method, url, headers, body, _resp=response, _cap=captured):
+                _cap["body"] = body
+                return _resp
+
+            with self.subTest(provider=provider), patch.object(providers, "_http", side_effect=fake_http):
+                providers.generate_text(provider, SECRET, model, PROMPT, reasoning_level="default")
+            self.assertNotIn("reasoning", captured["body"])
+            self.assertNotIn("thinking", captured["body"])
+            self.assertNotIn("output_config", captured["body"])
+            self.assertNotIn("thinkingConfig", captured["body"].get("generationConfig", {}))
+
 
 if __name__ == "__main__":
     unittest.main()

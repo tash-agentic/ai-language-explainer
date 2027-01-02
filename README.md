@@ -2,7 +2,7 @@
 
 > **Generate AI-powered explanations for language learning with high-quality text-to-speech audio**
 
-**Source build** `2.2.0-nightly.2`
+**Source build** `2.2.0-nightly.3`
 
 **Package** `tash_ai_language_explainer`
 
@@ -20,7 +20,7 @@ This fork is maintained separately. Support, releases, and install files for **A
 
 ### Intelligent explanations
 - Automatically generates contextual explanations for target words based on an example sentence and usage.
-- Pick a suggested model, fetch models from your provider or enter a model ID directly.
+- Pick a suggested model, fetch models from your provider or enter a model ID directly, and configure model-accurate reasoning levels.
 - Customizable prompts to match your learning style and level.
 
 ### High-quality audio generation
@@ -86,9 +86,9 @@ If you are upgrading from an older `-beta.N` build, install a `2.2.0-nightly.1` 
 
 ### Profiles and prompts
 
-**General** opens first. When upgrading, your existing setup becomes **Default**. Use **Duplicate** to try a different prompt on the same note type or **New** for a fresh profile. Each profile remembers the note type, mappings, provider, models, prompt, speech options and reviewer visibility. You can rename profiles or delete all but the last one. Switch freely while editing. **Save** commits all profile edits and activates the selected one. **Cancel** discards the edits.
+**General** opens first. When upgrading, your existing setup becomes **Default**. Use **Duplicate** to try a different prompt on the same note type or **New** for a fresh profile. Each profile remembers the note type, mappings, provider, models, reasoning levels, prompt, speech options and reviewer visibility. You can rename profiles or delete all but the last one. Switch freely while editing. **Save** commits all profile edits and activates the selected one. **Cancel** discards the edits.
 
-**Export…** saves the active profile (note mappings, extra inputs, provider, models, prompt, speech settings, and reviewer visibility) to a portable `.alx-profile.json` file without API keys or app-wide settings. **Import…** loads a profile file, lets you import as a new profile or replace an existing one with the same name, leaves API keys untouched, and only commits when you click **Save** (**Cancel** discards it).
+**Export…** saves the active profile (note mappings, extra inputs, provider, models, reasoning levels, prompt, speech settings, and reviewer visibility) to a portable `.alx-profile.json` file without API keys or app-wide settings. **Import…** loads a profile file, lets you import as a new profile or replace an existing one with the same name, leaves API keys untouched, and only commits when you click **Save** (**Cancel** discards it).
 
 Under **Note & Fields**, click **Add field** for each additional input. For example, map `context` to a field called *Usage Notes* and use `Explain {word} as used in {sentence}. Consider {context}.` Placeholder names are case-sensitive. Use double braces for literal braces. In **Text Generation**, place the cursor in the prompt and use **Insert field…** to add a placeholder. Only mapped output fields are written.
 
@@ -100,7 +100,7 @@ On narrow screens the tabs read **General**, **Fields**, **AI**, **Text** and **
 
 **Only show recommended models** starts enabled in **AI Preferences**. The **Recommended only** checkbox in **Text Generation** controls the same setting across profiles. These suggestions focus on brief explanations in the target language, contextual meaning and natural speech. Turn the filter off to see older models, variants and newly fetched IDs. Existing model IDs stay active even if filtered out. New profiles start with GPT-6 Luna for OpenAI.
 
-**Text Generation** includes offline suggestions. **Fetch models** requests a list with the corresponding key. You can type an exact ID even if it is missing from the list. The separate **Hide higher-cost models** option starts enabled and filters suggestions by model family. Disable it to see higher-cost recommendations. A saved or typed model can still run and incur charges. This is a hint, not a spending limit. Confirm availability and pricing for your account before batch generation.
+**Text Generation** includes offline suggestions and a model-aware **Reasoning level** selector that displays the exact levels supported by recognized models (or **Not supported** for non-reasoning models), and falls back to all reasoning levels for that provider when you enter an unrecognized custom model ID (choose **Model default** if a provider rejects a level). **Fetch models** requests a list with the corresponding key. You can type an exact ID even if it is missing from the list. The separate **Hide higher-cost models** option starts enabled and filters suggestions by model family. Disable it to see higher-cost recommendations. A saved or typed model can still run and incur charges. This is a hint, not a spending limit. Confirm availability and pricing for your account before batch generation.
 
 See the model catalogs for [OpenAI](https://developers.openai.com/api/docs/models), [Gemini](https://ai.google.dev/gemini-api/docs/models) and [Claude](https://platform.claude.com/docs/en/models/overview). Use a text model compatible with OpenAI Responses or Chat Completions, Gemini generateContent, or Anthropic Messages.
 
@@ -154,7 +154,7 @@ Run this from the repository root with Python 3.12 or later.
 python tools/build_addon.py
 ```
 
-This version produces `dist/ai-language-explainer-2.2.0-nightly.2.ankiaddon`. The build includes only the runtime files listed in the builder.
+This version produces `dist/ai-language-explainer-2.2.0-nightly.3.ankiaddon`. The build includes only the runtime files listed in the builder.
 
 ### Delivering a nightly update
 
