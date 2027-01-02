@@ -419,6 +419,24 @@ class ModelPickerReasoningTests(unittest.TestCase):
         self.assertEqual(self.picker.reasoning.currentData(), "high")
         self.assertEqual(self.picker.values()["openai_reasoning_level"], "high")
 
+    def test_claude_46_47_and_gemini_3_flash_preview_display_accurate_defaults(self):
+        self.picker.load({
+            **PROFILE_DEFAULTS,
+            "text_provider": "anthropic",
+            "anthropic_model": "claude-opus-4-7",
+        })
+        self.assertEqual(self.picker.reasoning.itemText(0), "Model default (off)")
+        self.assertIn("off", self._reasoning_items())
+
+        self.picker.model.setEditText("claude-sonnet-4-6")
+        self.assertEqual(self.picker.reasoning.itemText(0), "Model default (off)")
+        self.assertIn("off", self._reasoning_items())
+        self.assertNotIn("xhigh", self._reasoning_items())
+
+        self.picker.provider.setCurrentIndex(self.picker.provider.findData("gemini"))
+        self.picker.model.setEditText("gemini-3-flash-preview")
+        self.assertEqual(self.picker.reasoning.itemText(0), "Model default (high)")
+
 
 if __name__ == "__main__":
     unittest.main()

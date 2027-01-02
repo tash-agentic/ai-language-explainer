@@ -82,6 +82,9 @@ class ModelTests(unittest.TestCase):
             "gpt-6.1-terra": ("openai_effort", ("none", "low", "medium", "high", "xhigh", "max"), "medium"),
             "gpt-6.2-sol": ("openai_effort", ("low", "medium", "high", "xhigh", "max"), "medium"),
             "gpt-6.3-astra": ("openai_effort", ("low", "medium", "high", "xhigh", "max"), "medium"),
+            "gpt-6.2-astra": ("openai_effort", ("low", "medium", "high", "xhigh", "max"), "medium"),
+            "gpt-5.5": ("openai_effort", ("none", "low", "medium", "high", "xhigh"), "medium"),
+            "gpt-5.5-pro": ("openai_effort", ("medium", "high", "xhigh"), "medium"),
             "gpt-5.4": ("openai_effort", ("none", "low", "medium", "high", "xhigh"), "none"),
             "gpt-5.4-mini": ("openai_effort", ("none", "low", "medium", "high", "xhigh"), "none"),
             "gpt-5.4-nano": ("openai_effort", ("none", "low", "medium", "high", "xhigh"), "none"),
@@ -128,6 +131,8 @@ class ModelTests(unittest.TestCase):
     def test_gemini_reasoning_levels_match_model_capabilities(self):
         cases = {
             "gemini-3.8-flash": ("gemini_level", ("low", "medium", "high"), "medium"),
+            "gemini-3-flash-preview": ("gemini_level", ("minimal", "low", "medium", "high"), "high"),
+            "gemini-3.6-flash": ("gemini_level", ("minimal", "low", "medium", "high"), "medium"),
             "gemini-3.5-flash-lite": ("gemini_level", ("minimal", "low", "medium", "high"), "minimal"),
             "gemini-3.1-flash-lite": ("gemini_level", ("minimal", "low", "medium", "high"), "minimal"),
             "gemini-3-pro": ("gemini_level", ("low", "high"), "high"),
@@ -166,9 +171,11 @@ class ModelTests(unittest.TestCase):
             "claude-sonnet-5-6": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "medium"),
             "claude-opus-5-6": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "medium"),
             "claude-fable-5-2": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "high"),
-            "claude-opus-4-7": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "high"),
-            "claude-sonnet-4-6": ("anthropic_adaptive", ("off", "low", "medium", "high", "max"), "high"),
-            "claude-opus-4-6": ("anthropic_adaptive", ("off", "low", "medium", "high", "max"), "high"),
+            "claude-fable-5-1": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "high"),
+            "claude-opus-4-8": ("anthropic_adaptive", ("off", "low", "medium", "high", "xhigh", "max"), "off"),
+            "claude-opus-4-7": ("anthropic_adaptive", ("off", "low", "medium", "high", "xhigh", "max"), "off"),
+            "claude-sonnet-4-6": ("anthropic_adaptive", ("off", "low", "medium", "high", "max"), "off"),
+            "claude-opus-4-6": ("anthropic_adaptive", ("off", "low", "medium", "high", "max"), "off"),
             "claude-haiku-4-5": ("anthropic_budget", ("off", "low", "medium", "high"), "off"),
             "claude-sonnet-4-5": ("anthropic_budget", ("off", "low", "medium", "high"), "off"),
             "claude-3-7-sonnet": ("anthropic_budget", ("off", "low", "medium", "high"), "off"),
@@ -183,6 +190,8 @@ class ModelTests(unittest.TestCase):
                 self.assertEqual(spec.default_level, default_level)
 
         self.assertFalse(reasoning_spec("anthropic", "claude-sonnet-5-6").accepts("off"))
+        self.assertFalse(reasoning_spec("anthropic", "claude-fable-5-1").accepts("off"))
+        self.assertTrue(reasoning_spec("anthropic", "claude-opus-4-7").accepts("off"))
         self.assertFalse(reasoning_spec("anthropic", "claude-sonnet-4-6").accepts("xhigh"))
         self.assertFalse(reasoning_spec("anthropic", "claude-haiku-4-5").accepts("max"))
         for unsupported in ("claude-3-5-sonnet-20241022", "claude-3-haiku-20240307", "claude-2.1"):

@@ -5,7 +5,7 @@ The provider's model list can extend suggestions at runtime.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 from types import MappingProxyType
 from typing import Mapping
@@ -98,7 +98,7 @@ class ReasoningSpec:
     levels: tuple[str, ...] = ()
     default_level: str | None = None
     known: bool = True
-    budgets: Mapping[str, int] = _EMPTY_BUDGETS
+    budgets: Mapping[str, int] = field(default_factory=lambda: _EMPTY_BUDGETS)
 
     @property
     def supported(self) -> bool:
@@ -168,12 +168,14 @@ def _openai_reasoning_spec(model: str) -> ReasoningSpec:
     # GPT-6 family.
     if canonical in {"gpt-6-luna", "gpt-6.1-terra"}:
         return ReasoningSpec("openai", "openai_effort", ("none", "low", "medium", "high", "xhigh", "max"), "medium")
-    if canonical in {"gpt-6.2-sol", "gpt-6.3-astra"}:
+    if canonical in {"gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-astra", "gpt-6-astra"}:
         return ReasoningSpec("openai", "openai_effort", ("low", "medium", "high", "xhigh", "max"), "medium")
 
-    # GPT-5.4 family.
-    if canonical == "gpt-5.4-pro":
+    # GPT-5.5 / GPT-5.4 families.
+    if canonical in {"gpt-5.5-pro", "gpt-5.4-pro"}:
         return ReasoningSpec("openai", "openai_effort", ("medium", "high", "xhigh"), "medium")
+    if canonical in {"gpt-5.5", "gpt-5.5-mini", "gpt-5.5-nano"}:
+        return ReasoningSpec("openai", "openai_effort", ("none", "low", "medium", "high", "xhigh"), "medium")
     if canonical in {"gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano"}:
         return ReasoningSpec("openai", "openai_effort", ("none", "low", "medium", "high", "xhigh"), "none")
 
@@ -250,6 +252,8 @@ def _gemini_reasoning_spec(model: str) -> ReasoningSpec:
     # Gemini 3.x series uses thinkingLevel enums.
     if canonical == "gemini-3.8-flash":
         return ReasoningSpec("gemini", "gemini_level", ("low", "medium", "high"), "medium")
+    if canonical in {"gemini-3-flash", "gemini-3.0-flash"}:
+        return ReasoningSpec("gemini", "gemini_level", ("minimal", "low", "medium", "high"), "high")
     if canonical in {"gemini-3.5-flash-lite", "gemini-3.1-flash-lite"} or (
         canonical.startswith("gemini-3") and "flash-lite" in canonical
     ):
@@ -301,7 +305,7 @@ def _anthropic_reasoning_spec(model: str) -> ReasoningSpec:
             ("low", "medium", "high", "xhigh", "max"),
             "medium",
         )
-    if canonical in {"claude-fable-5-2", "claude-sonnet-5-5"}:
+    if canonical in {"claude-fable-5-2", "claude-fable-5-1", "claude-mythos-5-2", "claude-sonnet-5-5"}:
         return ReasoningSpec(
             "anthropic",
             "anthropic_adaptive",
@@ -309,20 +313,20 @@ def _anthropic_reasoning_spec(model: str) -> ReasoningSpec:
             "high",
         )
 
-    # Claude 4.7 / 4.6 series: adaptive thinking + effort.
-    if canonical == "claude-opus-4-7":
+    # Claude 4.8 / 4.7 / 4.6 series: thinking is off when omitted; adaptive + effort when enabled.
+    if canonical in {"claude-opus-4-8", "claude-opus-4-7"}:
         return ReasoningSpec(
             "anthropic",
             "anthropic_adaptive",
-            ("low", "medium", "high", "xhigh", "max"),
-            "high",
+            ("off", "low", "medium", "high", "xhigh", "max"),
+            "off",
         )
     if canonical in {"claude-sonnet-4-6", "claude-opus-4-6"}:
         return ReasoningSpec(
             "anthropic",
             "anthropic_adaptive",
             ("off", "low", "medium", "high", "max"),
-            "high",
+            "off",
         )
 
     # Claude 4.5 / 4.1 / 4.0 / 3.7 series: manual extended thinking with budget_tokens.

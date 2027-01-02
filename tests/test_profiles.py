@@ -576,6 +576,13 @@ class ProfileImportExportTests(unittest.TestCase):
             {"openai_reasoning_level": "turbo"},
             {"gemini_reasoning_level": "HIGH"},
             {"anthropic_reasoning_level": 2},
+            {"openai_model": "gpt-4.1", "openai_reasoning_level": "dynamic"},
+            {"openai_model": "gpt-6.2-astra", "openai_reasoning_level": "none"},
+            {"openai_model": "gpt-5.5-pro", "openai_reasoning_level": "low"},
+            {"gemini_model": "gemini-2.5-pro", "gemini_reasoning_level": "off"},
+            {"gemini_model": "gemini-3.8-flash", "gemini_reasoning_level": "minimal"},
+            {"anthropic_model": "claude-sonnet-5-6", "anthropic_reasoning_level": "off"},
+            {"anthropic_model": "claude-fable-5-1", "anthropic_reasoning_level": "off"},
             {"tts_engine": "Festival"},
             {"openai_tts_voice": "robot"},
             {"openai_tts_speed": 0.1},
@@ -624,11 +631,14 @@ class ProfileImportExportTests(unittest.TestCase):
             "voicevox_default_speaker_id": 4,
             "openai_reasoning_level": "  HIGH ",
             "gemini_reasoning_level": "invalid-level",
+            "anthropic_model": "claude-sonnet-5-6",
+            "anthropic_reasoning_level": "off",
         })
         self.assertEqual(exported["profile"]["explanation_field"], "Notes")
         self.assertEqual(exported["profile"]["voicevox_style_id"], 4)
         self.assertEqual(exported["profile"]["openai_reasoning_level"], "high")
         self.assertEqual(exported["profile"]["gemini_reasoning_level"], "default")
+        self.assertEqual(exported["profile"]["anthropic_reasoning_level"], "default")
 
     def test_missing_name_falls_back_to_filename_or_imported_profile(self):
         document = _valid_export_document()

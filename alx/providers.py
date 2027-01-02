@@ -37,6 +37,8 @@ _OPENAI_MAX_OUTPUT_TOKENS = {
     "xhigh": 32768,
     "max": 32768,
 }
+# Keep non-streaming Anthropic max_tokens <= 16,384 (below the ~21k streaming threshold)
+# to fit synchronous urllib requests and the 60s timeout for short card explanations.
 _ANTHROPIC_ADAPTIVE_MAX_TOKENS = {
     "off": 4096,
     "low": 8192,
