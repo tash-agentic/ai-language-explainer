@@ -7,6 +7,7 @@ import traceback
 
 from .config import CONFIG
 from .logging import debug_log
+from .models import DEFAULT_REASONING_LEVEL
 from .profiles import PROFILE_DEFAULTS
 from .prompts import render_prompt
 from .providers import generate_text
@@ -75,7 +76,18 @@ def _text_request_settings(settings=None):
     model = model_value.strip() if isinstance(model_value, str) else ""
     if not model:
         model = _DEFAULT_MODELS.get(provider, "")
-    return provider, api_key, model
+    level_value = (
+        config.get(f"{provider}_reasoning_level", DEFAULT_REASONING_LEVEL)
+        if hasattr(config, "get")
+        else DEFAULT_REASONING_LEVEL
+    )
+    if level_value is None or (isinstance(level_value, str) and not level_value.strip()):
+        reasoning_level = DEFAULT_REASONING_LEVEL
+    elif isinstance(level_value, str):
+        reasoning_level = level_value.strip().lower()
+    else:
+        reasoning_level = level_value
+    return provider, api_key, model, reasoning_level
 
 
 def _provider_label(provider: str) -> str:
@@ -252,13 +264,18 @@ def process_note_debug(note, generate_text, generate_audio, override_text, overr
                 debug_log(f"Prompt rendering failed: {e}")
                 return False, str(e)
 
-            provider, api_key, model = _text_request_settings(settings)
-            debug_log(f"Calling generate_text with provider={provider}")
+            provider, api_key, model, reasoning_level = _text_request_settings(settings)
+            debug_log(f"Calling generate_text with provider={provider}, reasoning_level={reasoning_level}")
             try:
                 if progress_callback and callable(progress_callback):
                     progress_callback(f"Sending request to {_provider_label(provider)}...")
 
-                explanation = provider_generate_text(provider, api_key, model, prompt)
+                if reasoning_level == DEFAULT_REASONING_LEVEL:
+                    explanation = provider_generate_text(provider, api_key, model, prompt)
+                else:
+                    explanation = provider_generate_text(
+                        provider, api_key, model, prompt, reasoning_level=reasoning_level
+                    )
                 if not isinstance(explanation, str) or not explanation.strip():
                     debug_log("Provider returned an empty explanation")
                     return False, "The AI provider returned an empty explanation."

@@ -1,8 +1,18 @@
-"""Offline coverage of cost hints and editable suggestions."""
+"""Offline coverage of cost hints, editable suggestions, and reasoning specs."""
 
 import unittest
 
-from alx.models import MODELS, RECOMMENDED, higher_cost, suggestions
+from alx.models import (
+    DEFAULT_REASONING_LEVEL,
+    MODELS,
+    RECOMMENDED,
+    higher_cost,
+    normalize_reasoning_level,
+    reasoning_hint,
+    reasoning_level_label,
+    reasoning_spec,
+    suggestions,
+)
 from alx.profiles import PROFILE_DEFAULTS
 
 
@@ -57,3 +67,163 @@ class ModelTests(unittest.TestCase):
             self.assertTrue(higher_cost(model))
         for model in ("gpt-5.4-nano", "gpt-6-luna", "gemini-3.8-flash", "claude-haiku-5-5"):
             self.assertFalse(higher_cost(model))
+
+    def test_all_curated_models_have_known_reasoning_specs(self):
+        for provider, model_ids in MODELS.items():
+            for model in model_ids:
+                with self.subTest(provider=provider, model=model):
+                    spec = reasoning_spec(provider, model)
+                    self.assertTrue(spec.known)
+                    self.assertTrue(spec.accepts(DEFAULT_REASONING_LEVEL))
+
+    def test_openai_reasoning_levels_match_model_capabilities(self):
+        cases = {
+            "gpt-6-luna": ("openai_effort", ("none", "low", "medium", "high", "xhigh", "max"), "medium"),
+            "gpt-6.1-terra": ("openai_effort", ("none", "low", "medium", "high", "xhigh", "max"), "medium"),
+            "gpt-6.2-sol": ("openai_effort", ("low", "medium", "high", "xhigh", "max"), "medium"),
+            "gpt-6.3-astra": ("openai_effort", ("low", "medium", "high", "xhigh", "max"), "medium"),
+            "gpt-5.4": ("openai_effort", ("none", "low", "medium", "high", "xhigh"), "none"),
+            "gpt-5.4-mini": ("openai_effort", ("none", "low", "medium", "high", "xhigh"), "none"),
+            "gpt-5.4-nano": ("openai_effort", ("none", "low", "medium", "high", "xhigh"), "none"),
+            "gpt-5.4-pro": ("openai_effort", ("medium", "high", "xhigh"), "medium"),
+            "gpt-5.2-pro": ("openai_effort", ("medium", "high", "xhigh"), "medium"),
+            "gpt-5.2": ("openai_effort", ("none", "low", "medium", "high", "xhigh"), "none"),
+            "gpt-5.1": ("openai_effort", ("none", "low", "medium", "high"), "none"),
+            "gpt-5-pro": ("openai_effort", ("high",), "high"),
+            "gpt-5": ("openai_effort", ("minimal", "low", "medium", "high"), "medium"),
+            "gpt-5-mini": ("openai_effort", ("minimal", "low", "medium", "high"), "medium"),
+            "gpt-5-nano": ("openai_effort", ("minimal", "low", "medium", "high"), "medium"),
+            "o3": ("openai_effort", ("low", "medium", "high"), "medium"),
+            "o4-mini": ("openai_effort", ("low", "medium", "high"), "medium"),
+        }
+        for model, (mode, levels, default_level) in cases.items():
+            with self.subTest(model=model):
+                spec = reasoning_spec("openai", model)
+                self.assertTrue(spec.known)
+                self.assertTrue(spec.supported)
+                self.assertEqual(spec.mode, mode)
+                self.assertEqual(spec.levels, levels)
+                self.assertEqual(spec.default_level, default_level)
+
+        for unsupported in (
+            "gpt-4.1",
+            "gpt-4.1-mini",
+            "gpt-4.1-nano",
+            "gpt-4o",
+            "gpt-4o-mini",
+            "gpt-3.5-turbo",
+            "chatgpt-4o-latest",
+            "gpt-5-chat-latest",
+            "o1-mini",
+            "o1-preview",
+            "ft:gpt-4.1-mini:org:custom:1",
+        ):
+            with self.subTest(unsupported=unsupported):
+                spec = reasoning_spec("openai", unsupported)
+                self.assertTrue(spec.known)
+                self.assertFalse(spec.supported)
+                self.assertEqual(spec.levels, ())
+                self.assertFalse(spec.accepts("low"))
+
+    def test_gemini_reasoning_levels_match_model_capabilities(self):
+        cases = {
+            "gemini-3.8-flash": ("gemini_level", ("low", "medium", "high"), "medium"),
+            "gemini-3.5-flash-lite": ("gemini_level", ("minimal", "low", "medium", "high"), "minimal"),
+            "gemini-3.1-flash-lite": ("gemini_level", ("minimal", "low", "medium", "high"), "minimal"),
+            "gemini-3-pro": ("gemini_level", ("low", "high"), "high"),
+            "gemini-3.1-pro": ("gemini_level", ("low", "medium", "high"), "high"),
+            "gemini-4-neon": ("gemini_level", ("low", "medium", "high", "xhigh"), "high"),
+            "gemini-4-carbon": ("gemini_level", ("low", "medium", "high"), "medium"),
+            "gemini-helium": ("gemini_level", ("minimal", "low", "medium", "high", "xhigh"), "high"),
+            "gemini-2.5-flash": ("gemini_budget", ("off", "low", "medium", "high", "dynamic"), "dynamic"),
+            "gemini-2.5-flash-lite": ("gemini_budget", ("off", "low", "medium", "high", "dynamic"), "off"),
+            "gemini-2.5-pro": ("gemini_budget", ("low", "medium", "high", "dynamic"), "dynamic"),
+        }
+        for model, (mode, levels, default_level) in cases.items():
+            with self.subTest(model=model):
+                spec = reasoning_spec("gemini", model)
+                self.assertTrue(spec.known)
+                self.assertTrue(spec.supported)
+                self.assertEqual(spec.mode, mode)
+                self.assertEqual(spec.levels, levels)
+                self.assertEqual(spec.default_level, default_level)
+
+        self.assertFalse(reasoning_spec("gemini", "gemini-3.8-flash").accepts("minimal"))
+        self.assertFalse(reasoning_spec("gemini", "gemini-2.5-pro").accepts("off"))
+        self.assertEqual(reasoning_spec("gemini", "gemini-2.5-flash").budgets["off"], 0)
+        self.assertEqual(reasoning_spec("gemini", "gemini-2.5-flash").budgets["dynamic"], -1)
+        self.assertEqual(reasoning_spec("gemini", "gemini-2.5-pro").budgets["high"], 32768)
+
+        for unsupported in ("gemini-2.0-flash", "gemini-2.0-flash-exp", "gemini-1.5-pro", "gemini-pro"):
+            with self.subTest(unsupported=unsupported):
+                spec = reasoning_spec("gemini", unsupported)
+                self.assertTrue(spec.known)
+                self.assertFalse(spec.supported)
+
+    def test_anthropic_reasoning_levels_match_model_capabilities(self):
+        cases = {
+            "claude-haiku-5-5": ("anthropic_adaptive", ("off", "low", "medium", "high", "xhigh", "max"), "medium"),
+            "claude-sonnet-5-6": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "medium"),
+            "claude-opus-5-6": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "medium"),
+            "claude-fable-5-2": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "high"),
+            "claude-opus-4-7": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "high"),
+            "claude-sonnet-4-6": ("anthropic_adaptive", ("off", "low", "medium", "high", "max"), "high"),
+            "claude-opus-4-6": ("anthropic_adaptive", ("off", "low", "medium", "high", "max"), "high"),
+            "claude-haiku-4-5": ("anthropic_budget", ("off", "low", "medium", "high"), "off"),
+            "claude-sonnet-4-5": ("anthropic_budget", ("off", "low", "medium", "high"), "off"),
+            "claude-3-7-sonnet": ("anthropic_budget", ("off", "low", "medium", "high"), "off"),
+        }
+        for model, (mode, levels, default_level) in cases.items():
+            with self.subTest(model=model):
+                spec = reasoning_spec("anthropic", model)
+                self.assertTrue(spec.known)
+                self.assertTrue(spec.supported)
+                self.assertEqual(spec.mode, mode)
+                self.assertEqual(spec.levels, levels)
+                self.assertEqual(spec.default_level, default_level)
+
+        self.assertFalse(reasoning_spec("anthropic", "claude-sonnet-5-6").accepts("off"))
+        self.assertFalse(reasoning_spec("anthropic", "claude-sonnet-4-6").accepts("xhigh"))
+        self.assertFalse(reasoning_spec("anthropic", "claude-haiku-4-5").accepts("max"))
+        for unsupported in ("claude-3-5-sonnet-20241022", "claude-3-haiku-20240307", "claude-2.1"):
+            with self.subTest(unsupported=unsupported):
+                spec = reasoning_spec("anthropic", unsupported)
+                self.assertTrue(spec.known)
+                self.assertFalse(spec.supported)
+
+    def test_snapshot_suffixes_prefixes_and_unknown_models(self):
+        self.assertEqual(
+            reasoning_spec("openai", "gpt-6-luna-2026-11-01").levels,
+            reasoning_spec("openai", "gpt-6-luna").levels,
+        )
+        self.assertEqual(
+            reasoning_spec("openai", "ft:gpt-5-mini:org:custom:abc").levels,
+            reasoning_spec("openai", "gpt-5-mini").levels,
+        )
+        self.assertEqual(
+            reasoning_spec("gemini", "models/gemini-2.5-flash-preview-05-20").mode,
+            "gemini_budget",
+        )
+        self.assertEqual(
+            reasoning_spec("anthropic", "claude-sonnet-4-20250514").mode,
+            "anthropic_budget",
+        )
+        self.assertEqual(
+            reasoning_spec("anthropic", "claude-sonnet-4-6-20260217").levels,
+            reasoning_spec("anthropic", "claude-sonnet-4-6").levels,
+        )
+
+        unknown_openai = reasoning_spec("openai", "gpt-9-experimental")
+        self.assertFalse(unknown_openai.known)
+        self.assertTrue(unknown_openai.supported)
+        self.assertIn("xhigh", unknown_openai.levels)
+        self.assertIn("Unrecognized model ID", reasoning_hint(unknown_openai, "high"))
+
+        self.assertEqual(normalize_reasoning_level("  HIGH "), "high")
+        self.assertEqual(normalize_reasoning_level(""), DEFAULT_REASONING_LEVEL)
+        self.assertEqual(normalize_reasoning_level(None), DEFAULT_REASONING_LEVEL)
+        self.assertEqual(
+            reasoning_level_label("default", default_level="medium"),
+            "Model default (medium)",
+        )
+        self.assertEqual(reasoning_level_label("xhigh"), "Extra high")

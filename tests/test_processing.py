@@ -416,6 +416,38 @@ class ProcessingTests(unittest.TestCase):
         self.assertIn("missing_credentials_message", source)
         self.assertIn("process_note", source)
 
+    def test_reasoning_level_is_forwarded_per_provider_and_omitted_when_default(self):
+        for provider, model, level in (
+            ("openai", "gpt-6.3-astra", "xhigh"),
+            ("gemini", "gemini-3.8-flash", "high"),
+            ("anthropic", "claude-opus-5-6", "max"),
+        ):
+            with self.subTest(provider=provider, level=level):
+                self.generate_text.reset_mock()
+                self.processing.CONFIG.update({
+                    "text_provider": provider,
+                    f"{provider}_model": model,
+                    f"{provider}_reasoning_level": level,
+                })
+                note = self._note()
+                ok, message = self.processing.process_note(note, True, False, False, False)
+                self.assertTrue(ok, message)
+                self.assertEqual(
+                    self.generate_text.call_args.kwargs.get("reasoning_level"),
+                    level,
+                )
+
+        self.generate_text.reset_mock()
+        self.processing.CONFIG.update({
+            "text_provider": "openai",
+            "openai_model": "gpt-6-luna",
+            "openai_reasoning_level": "default",
+        })
+        note = self._note()
+        ok, message = self.processing.process_note(note, True, False, False, False)
+        self.assertTrue(ok, message)
+        self.assertNotIn("reasoning_level", self.generate_text.call_args.kwargs)
+
 
 if __name__ == "__main__":
     unittest.main()

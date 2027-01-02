@@ -59,6 +59,9 @@ FULL_PROFILE_VALUES = {
     "openai_model": "gpt-custom",
     "gemini_model": "gemini-custom",
     "anthropic_model": "claude-custom",
+    "openai_reasoning_level": "xhigh",
+    "gemini_reasoning_level": "high",
+    "anthropic_reasoning_level": "medium",
     "gpt_prompt": "「{word}」を、文脈「{sentence}」と {context} を使って説明して。",
     "disable_text_generation": True,
     "disable_audio": True,
@@ -421,7 +424,7 @@ class ConfigProfileLoadTests(unittest.TestCase):
 
 class ProfileImportExportTests(unittest.TestCase):
     def test_full_round_trip_preserves_all_profile_keys(self):
-        self.assertEqual(len(PROFILE_KEYS), 20)
+        self.assertEqual(len(PROFILE_KEYS), 23)
         self.assertEqual(set(FULL_PROFILE_VALUES), set(PROFILE_KEYS))
 
         payload = export_profile_payload("  Japanese  ", FULL_PROFILE_VALUES)
@@ -570,6 +573,9 @@ class ProfileImportExportTests(unittest.TestCase):
             {"extra_fields": [{"alias": "word", "field": "Notes"}]},
             {"extra_fields": [{"alias": "context", "field": ""}]},
             {"text_provider": "local-llm"},
+            {"openai_reasoning_level": "turbo"},
+            {"gemini_reasoning_level": "HIGH"},
+            {"anthropic_reasoning_level": 2},
             {"tts_engine": "Festival"},
             {"openai_tts_voice": "robot"},
             {"openai_tts_speed": 0.1},
@@ -607,15 +613,22 @@ class ProfileImportExportTests(unittest.TestCase):
         self.assertEqual(values["explanation_field"], "Meaning")
         self.assertEqual(values["explanation_audio_field"], "Audio")
         self.assertEqual(values["voicevox_style_id"], 8)
+        self.assertEqual(values["openai_reasoning_level"], "default")
+        self.assertEqual(values["gemini_reasoning_level"], "default")
+        self.assertEqual(values["anthropic_reasoning_level"], "default")
         self.assertNotIn("explaination_field", values)
         self.assertNotIn("voicevox_default_speaker_id", values)
 
         exported = export_profile_payload("Legacy", {
             "explaination_field": "Notes",
             "voicevox_default_speaker_id": 4,
+            "openai_reasoning_level": "  HIGH ",
+            "gemini_reasoning_level": "invalid-level",
         })
         self.assertEqual(exported["profile"]["explanation_field"], "Notes")
         self.assertEqual(exported["profile"]["voicevox_style_id"], 4)
+        self.assertEqual(exported["profile"]["openai_reasoning_level"], "high")
+        self.assertEqual(exported["profile"]["gemini_reasoning_level"], "default")
 
     def test_missing_name_falls_back_to_filename_or_imported_profile(self):
         document = _valid_export_document()
