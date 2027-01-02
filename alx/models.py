@@ -54,6 +54,7 @@ REASONING_LEVEL_LABELS: Mapping[str, str] = MappingProxyType({
     "default": "Model default",
     "none": "None",
     "off": "Off",
+    "between_tools": "Between tools",
     "minimal": "Minimal",
     "low": "Low",
     "medium": "Medium",
@@ -331,6 +332,20 @@ def _anthropic_reasoning_spec(model: str) -> ReasoningSpec:
             ("off", "low", "medium", "high", "xhigh", "max"),
             "medium",
         )
+    if canonical in {"claude-opus-5", "claude-opus-5-0", "claude-sonnet-5", "claude-sonnet-5-0"}:
+        return ReasoningSpec(
+            "anthropic",
+            "anthropic_adaptive",
+            ("off", "low", "medium", "high", "xhigh", "max"),
+            "high",
+        )
+    if canonical == "claude-sonnet-5-5":
+        return ReasoningSpec(
+            "anthropic",
+            "anthropic_adaptive",
+            ("between_tools", "low", "medium", "high", "xhigh", "max"),
+            "high",
+        )
     if canonical in {"claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-5"}:
         return ReasoningSpec(
             "anthropic",
@@ -339,11 +354,6 @@ def _anthropic_reasoning_spec(model: str) -> ReasoningSpec:
             "medium",
         )
     if canonical in {
-        "claude-opus-5",
-        "claude-opus-5-0",
-        "claude-sonnet-5",
-        "claude-sonnet-5-0",
-        "claude-sonnet-5-5",
         "claude-fable-5",
         "claude-fable-5-0",
         "claude-fable-5-1",
@@ -376,11 +386,20 @@ def _anthropic_reasoning_spec(model: str) -> ReasoningSpec:
             "off",
         )
 
+    # Claude Opus 4.5 supports manual thinking budgets alongside native effort.
+    if canonical == "claude-opus-4-5":
+        return ReasoningSpec(
+            "anthropic",
+            "anthropic_budget_effort",
+            ("off", "low", "medium", "high"),
+            "off",
+            budgets=_ANTHROPIC_MANUAL_BUDGETS,
+        )
+
     # Claude 4.5 / 4.1 / 4.0 / 3.7 series: manual extended thinking with budget_tokens.
     if canonical in {
         "claude-haiku-4-5",
         "claude-sonnet-4-5",
-        "claude-opus-4-5",
         "claude-sonnet-4-0",
         "claude-opus-4-0",
         "claude-sonnet-4",
@@ -465,15 +484,18 @@ def reasoning_hint(spec: ReasoningSpec, level: str) -> str:
     if spec.mode == "anthropic_adaptive":
         if normalized == "off":
             return f"Disables Claude thinking for this request.{unknown_note}"
+        if normalized == "between_tools":
+            return f"Suppresses upfront Claude thinking for this request (thinking: between_tools).{unknown_note}"
         return f"Uses Claude adaptive thinking with {normalized} effort.{unknown_note}"
 
-    if spec.mode == "anthropic_budget":
+    if spec.mode in {"anthropic_budget", "anthropic_budget_effort"}:
         if normalized == "off":
             return "Disables Claude extended thinking."
         budget = spec.budgets.get(normalized)
+        effort_suffix = f" with {normalized} effort" if spec.mode == "anthropic_budget_effort" else ""
         if isinstance(budget, int):
-            return f"Enables Claude extended thinking ({budget:,}-token budget)."
-        return f"Enables Claude extended thinking ({normalized})."
+            return f"Enables Claude extended thinking ({budget:,}-token budget){effort_suffix}."
+        return f"Enables Claude extended thinking ({normalized}){effort_suffix}."
 
     return unknown_note.strip()
 

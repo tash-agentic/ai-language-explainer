@@ -590,6 +590,8 @@ class ProfileImportExportTests(unittest.TestCase):
             {"gemini_model": "gemini-3.1-pro-preview-customtools", "gemini_reasoning_level": "xhigh"},
             {"gemini_model": "gemini-robotics-er-2-preview", "gemini_reasoning_level": "xhigh"},
             {"anthropic_model": "claude-sonnet-5-6", "anthropic_reasoning_level": "off"},
+            {"anthropic_model": "claude-sonnet-5-6", "anthropic_reasoning_level": "between_tools"},
+            {"anthropic_model": "claude-sonnet-5-5", "anthropic_reasoning_level": "off"},
             {"anthropic_model": "claude-fable-5", "anthropic_reasoning_level": "off"},
             {"anthropic_model": "claude-fable-5-1", "anthropic_reasoning_level": "off"},
             {"anthropic_model": "claude-mythos-5", "anthropic_reasoning_level": "off"},
@@ -652,6 +654,20 @@ class ProfileImportExportTests(unittest.TestCase):
         self.assertEqual(exported["profile"]["openai_reasoning_level"], "high")
         self.assertEqual(exported["profile"]["gemini_reasoning_level"], "default")
         self.assertEqual(exported["profile"]["anthropic_reasoning_level"], "default")
+
+        for model_id, level in (
+            ("claude-opus-5", "off"),
+            ("claude-sonnet-5", "off"),
+            ("claude-sonnet-5-5", "between_tools"),
+            ("claude-opus-4-5", "high"),
+        ):
+            with self.subTest(model=model_id, level=level):
+                text = serialize_profile("Claude", {
+                    "anthropic_model": model_id,
+                    "anthropic_reasoning_level": level,
+                })
+                _, reimported = parse_profile_text(text)
+                self.assertEqual(reimported["anthropic_reasoning_level"], level)
 
     def test_missing_name_falls_back_to_filename_or_imported_profile(self):
         document = _valid_export_document()

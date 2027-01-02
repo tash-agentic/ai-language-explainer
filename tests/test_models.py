@@ -182,9 +182,11 @@ class ModelTests(unittest.TestCase):
             "claude-haiku-5-5": ("anthropic_adaptive", ("off", "low", "medium", "high", "xhigh", "max"), "medium"),
             "claude-sonnet-5-6": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "medium"),
             "claude-opus-5-6": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "medium"),
-            "claude-opus-5": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "high"),
-            "claude-sonnet-5": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "high"),
-            "claude-sonnet-5-5": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "high"),
+            "claude-opus-5": ("anthropic_adaptive", ("off", "low", "medium", "high", "xhigh", "max"), "high"),
+            "claude-opus-5-0": ("anthropic_adaptive", ("off", "low", "medium", "high", "xhigh", "max"), "high"),
+            "claude-sonnet-5": ("anthropic_adaptive", ("off", "low", "medium", "high", "xhigh", "max"), "high"),
+            "claude-sonnet-5-0": ("anthropic_adaptive", ("off", "low", "medium", "high", "xhigh", "max"), "high"),
+            "claude-sonnet-5-5": ("anthropic_adaptive", ("between_tools", "low", "medium", "high", "xhigh", "max"), "high"),
             "claude-fable-5": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "high"),
             "claude-fable-5-2": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "high"),
             "claude-fable-5-1": ("anthropic_adaptive", ("low", "medium", "high", "xhigh", "max"), "high"),
@@ -196,6 +198,7 @@ class ModelTests(unittest.TestCase):
             "claude-opus-4-7": ("anthropic_adaptive", ("off", "low", "medium", "high", "xhigh", "max"), "off"),
             "claude-sonnet-4-6": ("anthropic_adaptive", ("off", "low", "medium", "high", "max"), "off"),
             "claude-opus-4-6": ("anthropic_adaptive", ("off", "low", "medium", "high", "max"), "off"),
+            "claude-opus-4-5": ("anthropic_budget_effort", ("off", "low", "medium", "high"), "off"),
             "claude-haiku-4-5": ("anthropic_budget", ("off", "low", "medium", "high"), "off"),
             "claude-sonnet-4-5": ("anthropic_budget", ("off", "low", "medium", "high"), "off"),
             "claude-3-7-sonnet": ("anthropic_budget", ("off", "low", "medium", "high"), "off"),
@@ -210,14 +213,17 @@ class ModelTests(unittest.TestCase):
                 self.assertEqual(spec.default_level, default_level)
 
         self.assertFalse(reasoning_spec("anthropic", "claude-sonnet-5-6").accepts("off"))
+        self.assertFalse(reasoning_spec("anthropic", "claude-sonnet-5-6").accepts("between_tools"))
+        self.assertFalse(reasoning_spec("anthropic", "claude-sonnet-5-5").accepts("off"))
+        self.assertTrue(reasoning_spec("anthropic", "claude-sonnet-5-5").accepts("between_tools"))
         self.assertFalse(reasoning_spec("anthropic", "claude-fable-5").accepts("off"))
         self.assertFalse(reasoning_spec("anthropic", "claude-fable-5-1").accepts("off"))
         self.assertFalse(reasoning_spec("anthropic", "claude-mythos-5").accepts("off"))
         self.assertFalse(reasoning_spec("anthropic", "claude-mythos-5-1").accepts("off"))
         self.assertFalse(reasoning_spec("anthropic", "claude-mythos-preview").accepts("off"))
         self.assertFalse(reasoning_spec("anthropic", "claude-mythos-preview").accepts("xhigh"))
-        self.assertFalse(reasoning_spec("anthropic", "claude-opus-5").accepts("off"))
-        self.assertFalse(reasoning_spec("anthropic", "claude-sonnet-5").accepts("off"))
+        self.assertTrue(reasoning_spec("anthropic", "claude-opus-5").accepts("off"))
+        self.assertTrue(reasoning_spec("anthropic", "claude-sonnet-5").accepts("off"))
         self.assertTrue(reasoning_spec("anthropic", "claude-opus-4-7").accepts("off"))
         self.assertFalse(reasoning_spec("anthropic", "claude-sonnet-4-6").accepts("xhigh"))
         self.assertFalse(reasoning_spec("anthropic", "claude-haiku-4-5").accepts("max"))

@@ -450,18 +450,22 @@ def _anthropic_body(
     if spec.mode == "anthropic_adaptive":
         if reasoning_level == "off":
             body["thinking"] = {"type": "disabled"}
+        elif reasoning_level == "between_tools":
+            body["thinking"] = {"type": "between_tools"}
         else:
             body["thinking"] = {"type": "adaptive"}
             body["output_config"] = {"effort": reasoning_level}
             body["max_tokens"] = _ANTHROPIC_ADAPTIVE_MAX_TOKENS.get(reasoning_level, 12288)
         return body
-    if spec.mode == "anthropic_budget":
+    if spec.mode in {"anthropic_budget", "anthropic_budget_effort"}:
         if reasoning_level == "off":
             body["thinking"] = {"type": "disabled"}
         else:
             budget = spec.budgets[reasoning_level]
             body["thinking"] = {"type": "enabled", "budget_tokens": budget}
             body["max_tokens"] = budget + ANTHROPIC_MAX_TOKENS
+            if spec.mode == "anthropic_budget_effort":
+                body["output_config"] = {"effort": reasoning_level}
     return body
 
 

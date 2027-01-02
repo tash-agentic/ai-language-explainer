@@ -568,6 +568,57 @@ class ProviderAdapterTests(unittest.TestCase):
 
         with patch.object(providers, "_http", side_effect=fake_http):
             providers.generate_text(
+                "anthropic", SECRET, "claude-opus-5", PROMPT, reasoning_level="off"
+            )
+        self.assertEqual(captured["body"]["thinking"], {"type": "disabled"})
+        self.assertNotIn("output_config", captured["body"])
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-sonnet-5", PROMPT, reasoning_level="off"
+            )
+        self.assertEqual(captured["body"]["thinking"], {"type": "disabled"})
+        self.assertNotIn("output_config", captured["body"])
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-sonnet-5-5", PROMPT, reasoning_level="between_tools"
+            )
+        self.assertEqual(captured["body"]["thinking"], {"type": "between_tools"})
+        self.assertNotIn("output_config", captured["body"])
+        self.assertEqual(captured["body"]["max_tokens"], 4096)
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-opus-4-5", PROMPT, reasoning_level="low"
+            )
+        self.assertEqual(
+            captured["body"]["thinking"],
+            {"type": "enabled", "budget_tokens": 1024},
+        )
+        self.assertEqual(captured["body"]["output_config"], {"effort": "low"})
+        self.assertEqual(captured["body"]["max_tokens"], 5120)
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-opus-4-5", PROMPT, reasoning_level="high"
+            )
+        self.assertEqual(
+            captured["body"]["thinking"],
+            {"type": "enabled", "budget_tokens": 12288},
+        )
+        self.assertEqual(captured["body"]["output_config"], {"effort": "high"})
+        self.assertEqual(captured["body"]["max_tokens"], 16384)
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
+                "anthropic", SECRET, "claude-opus-4-5", PROMPT, reasoning_level="off"
+            )
+        self.assertEqual(captured["body"]["thinking"], {"type": "disabled"})
+        self.assertNotIn("output_config", captured["body"])
+
+        with patch.object(providers, "_http", side_effect=fake_http):
+            providers.generate_text(
                 "anthropic", SECRET, "claude-haiku-4-5", PROMPT, reasoning_level="medium"
             )
         self.assertEqual(
@@ -605,15 +656,16 @@ class ProviderAdapterTests(unittest.TestCase):
             ("gemini", "gemini-2.5-pro", "off"),
             ("gemini", "gemini-2.0-flash", "low"),
             ("anthropic", "claude-sonnet-5-6", "off"),
+            ("anthropic", "claude-sonnet-5-6", "between_tools"),
+            ("anthropic", "claude-sonnet-5-5", "off"),
             ("anthropic", "claude-fable-5", "off"),
             ("anthropic", "claude-fable-5-1", "off"),
             ("anthropic", "claude-mythos-5", "off"),
             ("anthropic", "claude-mythos-5-1", "off"),
             ("anthropic", "claude-mythos-preview", "off"),
             ("anthropic", "claude-mythos-preview", "xhigh"),
-            ("anthropic", "claude-opus-5", "off"),
-            ("anthropic", "claude-sonnet-5", "off"),
             ("anthropic", "claude-sonnet-4-6", "xhigh"),
+            ("anthropic", "claude-opus-4-5", "xhigh"),
             ("anthropic", "claude-haiku-4-5", "max"),
             ("anthropic", "claude-3-5-sonnet-20241022", "low"),
             ("openai", "gpt-6-luna", "turbo"),

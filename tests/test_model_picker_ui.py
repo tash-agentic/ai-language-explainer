@@ -451,6 +451,23 @@ class ModelPickerReasoningTests(unittest.TestCase):
 
         self.picker.model.setEditText("claude-sonnet-5-5")
         self.assertEqual(self.picker.reasoning.itemText(0), "Model default (high)")
+        self.assertIn("between_tools", self._reasoning_items())
+        self.assertNotIn("off", self._reasoning_items())
+        self.picker.reasoning.activate(self.picker.reasoning.findData("between_tools"))
+        self.assertIn("between_tools", self.picker.reasoning_message.text())
+
+        self.picker.model.setEditText("claude-opus-5")
+        self.assertEqual(self.picker.reasoning.itemText(0), "Model default (high)")
+        self.assertIn("off", self._reasoning_items())
+
+        self.picker.model.setEditText("claude-sonnet-5")
+        self.assertEqual(self.picker.reasoning.itemText(0), "Model default (high)")
+        self.assertIn("off", self._reasoning_items())
+
+        self.picker.model.setEditText("claude-opus-4-5")
+        self.assertEqual(self.picker.reasoning.itemText(0), "Model default (off)")
+        self.picker.reasoning.activate(self.picker.reasoning.findData("high"))
+        self.assertIn("high effort", self.picker.reasoning_message.text())
 
         self.picker.model.setEditText("claude-mythos-preview")
         self.assertEqual(self.picker.reasoning.itemText(0), "Model default (high)")
