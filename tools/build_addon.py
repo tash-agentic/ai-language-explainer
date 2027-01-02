@@ -36,6 +36,7 @@ RUNTIME_FILES = (
     "alx/reviewer.py",
     "alx/ui/ai_settings.py",
     "alx/ui/note_fields.py",
+    "alx/ui/settings_layout.py",
     "alx/updates.py",
     "alx/ui/__init__.py",
     "alx/ui/bulk_dialog.py",
@@ -81,8 +82,8 @@ def read_manifest_version(root: Path) -> str:
     if not isinstance(payload, dict):
         raise BuildError("manifest.json must contain a JSON object")
     version = payload.get("version")
-    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?", version):
-        raise BuildError("expected a stable or beta release version")
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-nightly\.[0-9]+)?", version):
+        raise BuildError("expected a stable or nightly release version")
     if version != payload.get("human_version"):
         raise BuildError("version and human_version must match")
     if payload.get("package") != "tash_ai_language_explainer":

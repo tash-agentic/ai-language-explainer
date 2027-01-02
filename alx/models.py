@@ -19,6 +19,27 @@ MODELS = {
 }
 
 
+# Review criteria and examples: .agents/references/model-recommendations.md
+# Only canonical IDs. Never infer suitability from a family prefix or price.
+RECOMMENDED = {
+    "openai": {
+        "gpt-6-luna": "Quick explanations for everyday review and batches.",
+        "gpt-6.1-terra": "Natural wording for simpler, read-aloud explanations.",
+        "gpt-6.2-sol": "Nuance, idioms and prompts with several context fields.",
+        "gpt-5.4-mini": "A compact alternative for tightly structured prompts.",
+    },
+    "gemini": {
+        "gemini-3.8-flash": "Contextual explanations and ambiguous word senses.",
+        "gemini-3.5-flash-lite": "Short definitions and high-volume review.",
+    },
+    "anthropic": {
+        "claude-haiku-5-5": "Brief explanations for quick review.",
+        "claude-sonnet-5-6": "Natural rewrites with language and level constraints.",
+        "claude-opus-5-6": "Subtle register, idioms and complex context.",
+    },
+}
+
+
 def higher_cost(model: str) -> bool:
     """Conservative family hints, not a live price guarantee."""
     name = model.lower()
@@ -31,6 +52,10 @@ def higher_cost(model: str) -> bool:
     return name.startswith(("gpt-5", "gpt-6", "o1", "o3", "claude-sonnet", "gemini-4"))
 
 
-def suggestions(provider, fetched, hide_expensive):
+def suggestions(provider, fetched, hide_expensive, recommended_only=False):
     choices = dict.fromkeys((*MODELS[provider], *fetched))
-    return [name for name in choices if not hide_expensive or not higher_cost(name)]
+    return [
+        name for name in choices
+        if (not recommended_only or name in RECOMMENDED[provider])
+        and (not hide_expensive or not higher_cost(name))
+    ]

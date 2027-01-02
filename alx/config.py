@@ -69,8 +69,9 @@ def load_config() -> None:
         merged[key] = value
 
     merged["update_channel"] = normalize_channel(merged.get("update_channel"))
-    if not isinstance(merged.get("hide_expensive_models"), bool):
-        merged["hide_expensive_models"] = True
+    for key in ("hide_expensive_models", "recommended_only"):
+        if not isinstance(merged.get(key), bool):
+            merged[key] = CONFIG_DEFAULTS[key]
     ensure_profiles(merged)
     CONFIG.clear()
     CONFIG.update(merged)

@@ -23,7 +23,7 @@ def entry(version):
     name = f"ai-language-explainer-{version}.ankiaddon"
     return {
         "tag_name": f"v{version}",
-        "prerelease": "-beta." in version,
+        "prerelease": "-nightly." in version or "-beta." in version,
         "assets": [{
             "name": name,
             "browser_download_url": f"{updates.HOMEPAGE}/releases/download/v{version}/{name}",
@@ -52,32 +52,38 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), updates.PACKAGE)
         self.assertNotIn("aqt", updates.__dict__)
 
-    def test_saved_channel_defaults_and_rejects_invalid_values(self):
+    def test_saved_channel_defaults_migrates_beta_and_rejects_invalid_values(self):
         self.assertEqual(updates.saved_channel({}), "stable")
         self.assertEqual(updates.saved_channel({"config": {}}), "stable")
-        self.assertEqual(updates.saved_channel({"config": {"update_channel": "nightly"}}), "stable")
-        self.assertEqual(updates.saved_channel({"config": {"update_channel": "Beta"}}), "stable")
+        self.assertEqual(updates.saved_channel({"config": {"update_channel": "canary"}}), "stable")
+        self.assertEqual(updates.saved_channel({"config": {"update_channel": "Nightly"}}), "stable")
         self.assertEqual(updates.saved_channel({"config": None}), "stable")
         self.assertEqual(updates.saved_channel({"config": {"update_channel": "stable"}}), "stable")
-        self.assertEqual(updates.saved_channel({"config": {"update_channel": "beta"}}), "beta")
+        self.assertEqual(updates.saved_channel({"config": {"update_channel": "nightly"}}), "nightly")
+        self.assertEqual(updates.saved_channel({"config": {"update_channel": "beta"}}), "nightly")
         self.assertEqual(updates.normalize_channel(None), "stable")
-        self.assertIsNone(updates.select_release([entry("2.2.0-beta.2")], "2.2.0-beta.1"))
+        self.assertEqual(updates.normalize_channel("beta"), "nightly")
+        self.assertIsNone(updates.select_release([entry("2.2.0-nightly.2")], "2.2.0-nightly.1"))
 
     def test_newest_compatible_release(self):
-        releases = [entry("2.2.0-beta.10"), entry("2.2.0-beta.2"), entry("2.1.0")]
+        releases = [entry("2.2.0-nightly.10"), entry("2.2.0-nightly.2"), entry("2.2.0-beta.4"), entry("2.1.0")]
         self.assertEqual(
-            updates.select_release(releases, "2.2.0-beta.1", "beta").version, "2.2.0-beta.10"
+            updates.select_release(releases, "2.2.0-nightly.1", "nightly").version, "2.2.0-nightly.10"
         )
+        self.assertEqual(
+            updates.select_release(releases, "2.2.0-beta.4", "nightly").version, "2.2.0-nightly.10"
+        )
+        self.assertIsNone(updates.select_release([entry("2.2.0-beta.4")], "2.1.0", "nightly"))
         self.assertIsNone(updates.select_release(releases, "2.1.0", "stable"))
         self.assertEqual(
-            updates.select_release(releases, "2.1.0", "beta").version, "2.2.0-beta.10"
+            updates.select_release(releases, "2.1.0", "nightly").version, "2.2.0-nightly.10"
         )
-        self.assertIsNone(updates.select_release(releases, "2.2.0-beta.1", "stable"))
+        self.assertIsNone(updates.select_release(releases, "2.2.0-nightly.1", "stable"))
         releases.append(entry("2.2.0"))
-        self.assertEqual(updates.select_release(releases, "2.2.0-beta.10", "beta").version, "2.2.0")
-        self.assertEqual(updates.select_release(releases, "2.2.0-beta.1", "stable").version, "2.2.0")
+        self.assertEqual(updates.select_release(releases, "2.2.0-nightly.10", "nightly").version, "2.2.0")
+        self.assertEqual(updates.select_release(releases, "2.2.0-nightly.1", "stable").version, "2.2.0")
         self.assertIsNone(updates.select_release(releases, "2.2.0", "stable"))
-        self.assertIsNone(updates.select_release(releases, "2.2.0", "beta"))
+        self.assertIsNone(updates.select_release(releases, "2.2.0", "nightly"))
 
     def test_ignore_draft_foreign_or_unverifiable_assets(self):
         foreign = entry("3.0.0")
@@ -86,7 +92,7 @@ class ReleaseTests(unittest.TestCase):
         unsigned["assets"][0]["digest"] = None
         releases = [foreign, unsigned, dict(entry("4.0.0"), draft=True), entry("bad"), None]
         with patch.object(updates, "_fetch", return_value=json.dumps(releases).encode()) as fetch:
-            self.assertIsNone(updates.check_release("2.2.0-beta.1", "beta"))
+            self.assertIsNone(updates.check_release("2.2.0-nightly.1", "nightly"))
             fetch.assert_called_once_with(
                 "https://api.github.com/repos/tash-agentic/ai-language-explainer/releases?per_page=100"
             )
@@ -124,8 +130,8 @@ class ReleaseTests(unittest.TestCase):
 class UpdateInteractionTests(unittest.TestCase):
     def setUp(self):
         self.meta = {
-            "human_version": "2.2.0-beta.1",
-            "config": {"note_type": "test", "update_channel": "beta"},
+            "human_version": "2.2.0-nightly.1",
+            "config": {"note_type": "test", "update_channel": "nightly"},
         }
         self.manager = Mock()
         self.manager.addonMeta.side_effect = lambda name: {
@@ -175,12 +181,12 @@ class UpdateInteractionTests(unittest.TestCase):
         return patch.object(updates, "_fetch", return_value=payload)
 
     def test_decline_suppresses_repeats_and_manual_retry_installs(self):
-        release = updates.select_release([entry("2.2.0-beta.2")], "2.2.0-beta.1", "beta")
+        release = updates.select_release([entry("2.2.0-nightly.2")], "2.2.0-nightly.1", "nightly")
         with patch.object(updates, "check_release", return_value=release) as check, \
                 patch.object(updates, "download") as download:
             self.auto()
             self.auto()
-            check.assert_called_once_with("2.2.0-beta.1", "beta")
+            check.assert_called_once_with("2.2.0-nightly.1", "nightly")
             self.meta["tash_last_check"] = 0
             self.auto()
             self.utils.askUser.assert_called_once()
@@ -190,7 +196,7 @@ class UpdateInteractionTests(unittest.TestCase):
             self.manual()
             download.assert_called_once_with(release)
             self.manager.install.assert_called_once_with(download.return_value)
-            self.assertEqual(self.meta["config"], {"note_type": "test", "update_channel": "beta"})
+            self.assertEqual(self.meta["config"], {"note_type": "test", "update_channel": "nightly"})
             self.assertFalse(self.action.isEnabled())
 
     def test_offline_start_is_quiet_and_manual_retry_reports_failure(self):
@@ -213,7 +219,7 @@ class UpdateInteractionTests(unittest.TestCase):
             self.assertTrue(self.action.isEnabled())
 
     def test_failed_download_and_installer_rejection_allow_manual_retry(self):
-        release = updates.select_release([entry("2.2.0-beta.2")], "2.2.0-beta.1", "beta")
+        release = updates.select_release([entry("2.2.0-nightly.2")], "2.2.0-nightly.1", "nightly")
         self.utils.askUser.return_value = True
         self.manager.install.side_effect = [object(), SimpleNamespace()]
         with patch.object(updates, "check_release", return_value=release), \
@@ -232,14 +238,14 @@ class UpdateInteractionTests(unittest.TestCase):
             self.assertFalse(self.action.isEnabled())
 
     def test_missing_or_invalid_channel_defaults_to_stable_for_manual_and_auto(self):
-        for config in ({"note_type": "test"}, {"note_type": "test", "update_channel": "nightly"}):
+        for config in ({"note_type": "test"}, {"note_type": "test", "update_channel": "canary"}):
             with self.subTest(config=config):
                 self.meta["config"] = dict(config)
                 self.meta.pop("tash_last_check", None)
                 self.meta.pop("tash_last_channel", None)
                 self.utils.askUser.reset_mock()
                 self.utils.showInfo.reset_mock()
-                with self.github("2.2.0-beta.2"):
+                with self.github("2.2.0-nightly.2"):
                     self.auto()
                     self.utils.askUser.assert_not_called()
                     self.manual()
@@ -247,52 +253,52 @@ class UpdateInteractionTests(unittest.TestCase):
                     self.utils.showInfo.assert_called()
                     self.assertIn("No newer compatible release", self.utils.showInfo.call_args.args[0])
 
-    def test_stable_channel_offers_newer_stable_from_beta_install(self):
+    def test_stable_channel_offers_newer_stable_from_nightly_install(self):
         self.meta["config"]["update_channel"] = "stable"
-        with self.github("2.2.0-beta.2", "2.2.0"):
+        with self.github("2.2.0-nightly.2", "2.2.0"):
             self.auto()
             self.utils.askUser.assert_called_once()
             self.assertIn("2.2.0", self.utils.askUser.call_args.args[0])
-            self.assertNotIn("2.2.0-beta.2", self.utils.askUser.call_args.args[0])
+            self.assertNotIn("2.2.0-nightly.2", self.utils.askUser.call_args.args[0])
             self.utils.askUser.reset_mock()
             self.manual()
             self.utils.askUser.assert_called_once()
             self.assertIn("2.2.0", self.utils.askUser.call_args.args[0])
 
-    def test_beta_channel_offers_newer_beta_for_manual_and_auto(self):
+    def test_nightly_channel_offers_newer_nightly_for_manual_and_auto(self):
         self.meta["human_version"] = "2.1.0"
-        self.meta["config"]["update_channel"] = "beta"
-        with self.github("2.2.0-beta.2"):
+        self.meta["config"]["update_channel"] = "nightly"
+        with self.github("2.2.0-nightly.2"):
             self.auto()
             self.utils.askUser.assert_called_once()
-            self.assertIn("2.2.0-beta.2", self.utils.askUser.call_args.args[0])
+            self.assertIn("2.2.0-nightly.2", self.utils.askUser.call_args.args[0])
             self.utils.askUser.reset_mock()
             self.manual()
             self.utils.askUser.assert_called_once()
-            self.assertIn("2.2.0-beta.2", self.utils.askUser.call_args.args[0])
+            self.assertIn("2.2.0-nightly.2", self.utils.askUser.call_args.args[0])
 
     def test_channel_change_bypasses_throttle_and_uses_saved_channel(self):
         self.meta["config"]["update_channel"] = "stable"
-        with self.github("2.2.0-beta.2", "2.3.0-beta.1"):
+        with self.github("2.2.0-nightly.2", "2.3.0-nightly.1"):
             self.auto()
             self.utils.askUser.assert_not_called()
             self.assertEqual(self.meta["tash_last_channel"], "stable")
             self.auto()
             self.utils.askUser.assert_not_called()
-            self.meta["config"]["update_channel"] = "beta"
+            self.meta["config"]["update_channel"] = "nightly"
             self.auto()
             self.utils.askUser.assert_called_once()
-            self.assertIn("2.3.0-beta.1", self.utils.askUser.call_args.args[0])
-            self.assertEqual(self.meta["tash_last_channel"], "beta")
+            self.assertIn("2.3.0-nightly.1", self.utils.askUser.call_args.args[0])
+            self.assertEqual(self.meta["tash_last_channel"], "nightly")
             self.utils.askUser.reset_mock()
             self.manual()
             self.utils.askUser.assert_called_once()
-            self.assertIn("2.3.0-beta.1", self.utils.askUser.call_args.args[0])
+            self.assertIn("2.3.0-nightly.1", self.utils.askUser.call_args.args[0])
 
     def test_stale_response_discarded_after_channel_change(self):
-        self.meta["config"]["update_channel"] = "beta"
+        self.meta["config"]["update_channel"] = "nightly"
         self.defer = True
-        with self.github("2.2.0-beta.2"):
+        with self.github("2.2.0-nightly.2"):
             self.auto()
             self.assertEqual(len(self.pending), 1)
             self.meta["config"]["update_channel"] = "stable"
@@ -306,10 +312,10 @@ class UpdateInteractionTests(unittest.TestCase):
             self.utils.showInfo.assert_called()
             self.assertIn("No newer compatible release", self.utils.showInfo.call_args.args[0])
 
-    def test_switching_to_stable_during_beta_download_prevents_install(self):
+    def test_switching_to_stable_during_nightly_download_prevents_install(self):
         self.utils.askUser.return_value = True
         self.defer = True
-        with self.github("2.2.0-beta.2"), patch.object(updates, "download") as download:
+        with self.github("2.2.0-nightly.2"), patch.object(updates, "download") as download:
             self.manual()
             future, checked = self.pending.pop()
             checked(future)

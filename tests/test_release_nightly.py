@@ -1,4 +1,4 @@
-"""Offline tests of beta publication policy and end-to-end updater validation."""
+"""Offline tests of nightly publication policy and end-to-end updater validation."""
 
 import contextlib
 import hashlib
@@ -10,20 +10,20 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools import build_addon, release_beta as beta
+from tools import build_addon, release_nightly as nightly
 
-VERSION = "8.0.0-beta.4"
+VERSION = "8.0.0-nightly.4"
 SHA = "1" * 40
 
 
-class BetaReleaseTests(unittest.TestCase):
+class NightlyReleaseTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
         for name in build_addon.RUNTIME_FILES:
-            source = beta.ROOT / name
+            source = nightly.ROOT / name
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(source.read_bytes())
@@ -33,7 +33,7 @@ class BetaReleaseTests(unittest.TestCase):
         manifest.write_text(json.dumps(data), encoding="utf-8")
         self.package = build_addon.build_addon(root)
         self.payload = self.package.read_bytes()
-        self.url = f"{beta.updates.HOMEPAGE}/releases/download/v{VERSION}/{self.package.name}"
+        self.url = f"{nightly.updates.HOMEPAGE}/releases/download/v{VERSION}/{self.package.name}"
         self.release = {
             "tag_name": "v" + VERSION,
             "prerelease": True,
@@ -45,46 +45,48 @@ class BetaReleaseTests(unittest.TestCase):
             }],
         }
 
-    def test_plan_only_enables_new_betas(self):
-        with patch.object(beta, "run", return_value='{"version":"8.0.0-beta.3"}'):
-            self.assertTrue(beta.plan(SHA, VERSION))
-            self.assertFalse(beta.plan(SHA, "8.0.0"))
+    def test_plan_only_enables_new_nightlies(self):
+        with patch.object(nightly, "run", return_value='{"version":"8.0.0-nightly.3"}'):
+            self.assertTrue(nightly.plan(SHA, VERSION))
+            self.assertFalse(nightly.plan(SHA, "8.0.0"))
             with self.assertRaisesRegex(ValueError, "newer"):
-                beta.plan(SHA, "8.0.0-beta.2")
-        with patch.object(beta, "run", side_effect=[json.dumps({"version": VERSION}), ""]):
-            self.assertFalse(beta.plan(SHA, VERSION))
-        with patch.object(beta, "run", side_effect=[json.dumps({"version": VERSION}), "alx/menu.py"]):
+                nightly.plan(SHA, "8.0.0-nightly.2")
+        with patch.object(nightly, "run", return_value='{"version":"8.0.0-beta.9"}'):
+            self.assertTrue(nightly.plan(SHA, "8.0.0-nightly.1"))
+        with patch.object(nightly, "run", side_effect=[json.dumps({"version": VERSION}), ""]):
+            self.assertFalse(nightly.plan(SHA, VERSION))
+        with patch.object(nightly, "run", side_effect=[json.dumps({"version": VERSION}), "alx/menu.py"]):
             with contextlib.redirect_stderr(io.StringIO()) as messages:
-                self.assertFalse(beta.plan(SHA, VERSION))
+                self.assertFalse(nightly.plan(SHA, VERSION))
             self.assertIn("::warning::", messages.getvalue())
 
     def test_create_targets_exact_pushed_commit_as_prerelease_only(self):
-        with patch.object(beta, "run", side_effect=["[]", "[]", SHA, SHA, "published"]) as run:
-            beta.publish(VERSION, self.package)
+        with patch.object(nightly, "run", side_effect=["[]", "[]", SHA, SHA, "published"]) as run:
+            nightly.publish(VERSION, self.package)
         args = run.call_args.args
         self.assertEqual(args[:5], ("gh", "release", "create", "v" + VERSION, str(self.package)))
         self.assertEqual(args[args.index("--target") + 1], SHA)
-        self.assertEqual(args[args.index("--repo") + 1], beta.updates.REPOSITORY)
+        self.assertEqual(args[args.index("--repo") + 1], nightly.updates.REPOSITORY)
         self.assertIn("--prerelease", args)
         self.assertIn("--latest=false", args)
 
-    def test_existing_beta_is_verified_without_uploading_again(self):
+    def test_existing_nightly_is_verified_without_uploading_again(self):
         existing = {"tagName": "v" + VERSION, "isDraft": False, "isPrerelease": True}
-        with patch.object(beta, "run", return_value=json.dumps([existing])) as run:
-            beta.publish(VERSION, self.package)
+        with patch.object(nightly, "run", return_value=json.dumps([existing])) as run:
+            nightly.publish(VERSION, self.package)
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.args[:3], ("gh", "release", "list"))
 
     def test_refuses_stable_dirty_unpushed_or_reserved_tags(self):
-        with patch.object(beta, "run") as run:
-            with self.assertRaisesRegex(ValueError, "Only beta"):
-                beta.publish("8.0.0", self.package)
+        with patch.object(nightly, "run") as run:
+            with self.assertRaisesRegex(ValueError, "Only nightly"):
+                nightly.publish("8.0.0", self.package)
             run.assert_not_called()
             run.return_value = " M manifest.json"
-            with patch.object(sys, "argv", ["release_beta", "--publish"]), \
+            with patch.object(sys, "argv", ["release_nightly", "--publish"]), \
                     patch.object(build_addon, "read_manifest_version", return_value=VERSION):
                 with self.assertRaisesRegex(ValueError, "Commit changes"):
-                    beta.main()
+                    nightly.main()
         for answers in (
             ["[]", json.dumps([{"ref": "refs/tags/v" + VERSION}])],
             ["[]", "[]", SHA, "another SHA"],
@@ -92,35 +94,35 @@ class BetaReleaseTests(unittest.TestCase):
             [json.dumps([{"tagName": "v" + VERSION, "isDraft": False, "isPrerelease": False}])],
             [json.dumps([{"tagName": "v8.0.0", "isDraft": False}])],
         ):
-            with self.subTest(answers=answers), patch.object(beta, "run", side_effect=answers):
+            with self.subTest(answers=answers), patch.object(nightly, "run", side_effect=answers):
                 with self.assertRaises(ValueError):
-                    beta.publish(VERSION, self.package)
+                    nightly.publish(VERSION, self.package)
 
     def test_verification_retries_stale_public_feed_and_downloads_through_updater(self):
         replies = [b"[]", json.dumps([self.release]).encode(), self.payload]
-        with patch.object(beta.updates, "_fetch", side_effect=replies) as fetch, \
-                patch.object(beta.time, "sleep") as sleep:
-            beta.verify(VERSION, self.package)
+        with patch.object(nightly.updates, "_fetch", side_effect=replies) as fetch, \
+                patch.object(nightly.time, "sleep") as sleep:
+            nightly.verify(VERSION, self.package)
         self.assertEqual([c.args[0] for c in fetch.call_args_list],
-                         [beta.updates.RELEASES, beta.updates.RELEASES, self.url])
+                         [nightly.updates.RELEASES, nightly.updates.RELEASES, self.url])
         sleep.assert_called_once()
 
     def test_invisible_or_wrong_channel_releases_fail(self):
         for entries in ([], [dict(self.release, assets=[])], [dict(self.release, draft=True)],
                         [dict(self.release, prerelease=False)]):
-            with self.subTest(entries=entries), patch.object(beta.time, "sleep"), \
-                    patch.object(beta.updates, "_fetch", return_value=json.dumps(entries).encode()):
+            with self.subTest(entries=entries), patch.object(nightly.time, "sleep"), \
+                    patch.object(nightly.updates, "_fetch", return_value=json.dumps(entries).encode()):
                 with self.assertRaises(ValueError):
-                    beta.verify(VERSION, self.package)
+                    nightly.verify(VERSION, self.package)
 
     def test_wrong_digest_or_published_content_fails(self):
         feed = json.dumps([self.release]).encode()
-        with patch.object(beta.updates, "_fetch", side_effect=[feed, b"corrupt"]):
+        with patch.object(nightly.updates, "_fetch", side_effect=[feed, b"corrupt"]):
             with self.assertRaisesRegex(ValueError, "checksum"):
-                beta.verify(VERSION, self.package)
+                nightly.verify(VERSION, self.package)
         root = self.package.parent.parent
         (root / "alx/menu.py").write_text("# changed after publishing", encoding="utf-8")
         changed = build_addon.build_addon(root)
-        with patch.object(beta.updates, "_fetch", side_effect=[feed, self.payload]):
+        with patch.object(nightly.updates, "_fetch", side_effect=[feed, self.payload]):
             with self.assertRaisesRegex(ValueError, "differ"):
-                beta.verify(VERSION, changed)
+                nightly.verify(VERSION, changed)

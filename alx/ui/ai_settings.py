@@ -2,32 +2,33 @@
 
 from aqt import mw
 from aqt.qt import (
-    QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QVBoxLayout, QWidget, Qt,
+    QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 from aqt.utils import qconnect
 
-from ..models import PROVIDERS, higher_cost, suggestions
+from ..models import PROVIDERS, RECOMMENDED, higher_cost, suggestions
 from ..profiles import PROFILE_DEFAULTS
 from ..providers import list_models
-
-
-def hint(text):
-    label = QLabel(text)
-    label.setWordWrap(True)
-    return label
+from .settings_layout import WrappingCheckBox, choice, form_layout, heading, hint
 
 
 class AISettings(QWidget):
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("<b>API keys</b>"))
+        layout.addWidget(heading("Model suggestions"))
+        self.recommended = WrappingCheckBox("Only show recommended models")
+        self.hide_expensive = WrappingCheckBox("Hide higher-cost models")
+        layout.addWidget(self.recommended)
+        layout.addWidget(self.hide_expensive)
         layout.addWidget(hint(
-            "Keys are shared by every profile and stored locally in Anki’s add-on settings. "
-            "OpenAI also supplies the key for OpenAI speech."
+            "Show models suited to explaining words in context. Neither filter changes your chosen model."
         ))
-        form = QFormLayout()
+        layout.addWidget(heading("API keys"))
+        layout.addWidget(hint(
+            "Shared across profiles and stored locally. OpenAI speech uses the OpenAI key."
+        ))
+        form = form_layout()
         self.keys = {}
         for provider, name in {**PROVIDERS, "elevenlabs": "ElevenLabs"}.items():
             field = QLineEdit()
@@ -37,19 +38,12 @@ class AISettings(QWidget):
             self.keys[provider + "_key"] = field
             form.addRow(name, field)
         layout.addLayout(form)
-        layout.addSpacing(10)
-        layout.addWidget(QLabel("<b>Model picker</b>"))
-        self.hide_expensive = QCheckBox("Hide higher-cost models in suggestions")
-        layout.addWidget(self.hide_expensive)
-        layout.addWidget(hint(
-            "This filter uses model families. It doesn’t block saved or typed IDs. "
-            "Check your provider’s prices before processing a batch."
-        ))
         layout.addStretch()
 
     def load(self, config):
         for key, field in self.keys.items():
             field.setText(config.get(key) or "")
+        self.recommended.setChecked(config.get("recommended_only", True))
         self.hide_expensive.setChecked(config.get("hide_expensive_models", True))
 
     def changes(self):
@@ -67,29 +61,32 @@ class ModelPicker(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
-        self.provider = QComboBox()
-        self.provider.setAccessibleName("Text provider")
+        self.provider = choice("Text provider")
         for code, label in PROVIDERS.items():
             self.provider.addItem(label, code)
-        self.model = QComboBox()
-        self.model.setAccessibleName("Text model")
+        self.model = choice("Text model")
         self.model.setEditable(True)
         self.model.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.model.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.model.setMinimumContentsLength(14)
+        self.model.setCompleter(None)
         self.model.lineEdit().setPlaceholderText("Choose or type a model ID")
         self.refresh = QPushButton("Fetch models")
         self.refresh.setToolTip("Request the model list using the key on AI Preferences")
-        row.addWidget(self.provider)
-        row.addWidget(self.model, 1)
+        row.addWidget(self.provider, 1)
         row.addWidget(self.refresh)
         layout.addLayout(row)
+        layout.addWidget(self.model)
+        self.quick_filter = QCheckBox("Recommended only")
+        self.quick_filter.setToolTip("Shared with AI Preferences across all profiles")
+        qconnect(self.quick_filter.toggled, ai.recommended.setChecked)
+        qconnect(ai.recommended.toggled, self.quick_filter.setChecked)
+        layout.addWidget(self.quick_filter)
         self.message = hint("")
         layout.addWidget(self.message)
         qconnect(self.provider.currentIndexChanged, self.switch)
         qconnect(self.model.editTextChanged, self.update_hint)
         qconnect(self.refresh.clicked, self.fetch)
         qconnect(ai.hide_expensive.toggled, self.refill)
+        qconnect(ai.recommended.toggled, self.refill)
 
     def load(self, values):
         self.models = {p: values.get(p + "_model") or PROFILE_DEFAULTS[p + "_model"] for p in PROVIDERS}
@@ -114,7 +111,10 @@ class ModelPicker(QWidget):
         if not self.current:
             return
         selected = self.models[self.current] if restore else self.model.currentText()
-        names = suggestions(self.current, self.fetched.get(self.current, []), self.ai.hide_expensive.isChecked())
+        names = suggestions(
+            self.current, self.fetched.get(self.current, []),
+            self.ai.hide_expensive.isChecked(), self.ai.recommended.isChecked(),
+        )
         self.model.blockSignals(True)
         self.model.clear()
         self.model.addItems(names)
@@ -125,12 +125,14 @@ class ModelPicker(QWidget):
 
     def update_hint(self):
         model = self.model.currentText().strip()
+        reason = RECOMMENDED[self.current].get(model, "")
+        if self.model.findText(model) < 0 and model:
+            reason = "This ID is outside the list. It stays active until you change it. Check availability and pricing."
         if higher_cost(model):
-            self.message.setText("<b>Higher cost.</b> Check pricing before generating, especially in batches.")
-        elif model and self.model.findText(model) < 0:
-            self.message.setText("Custom model ID. Verify availability and pricing with your provider.")
-        else:
-            self.message.setText("Choose a suggestion or type an exact model ID. Availability depends on your account.")
+            reason = "<b>Higher cost.</b> " + reason
+        if self.ai.recommended.isChecked() and self.ai.hide_expensive.isChecked() and self.model.count() == 1:
+            reason += " Show higher-cost models in AI Preferences for more options."
+        self.message.setText(reason or "Choose a model or type its exact ID. Check availability and pricing.")
 
     def fetch(self):
         provider = self.current
@@ -165,5 +167,7 @@ class ModelPicker(QWidget):
             self.refill()
             if not names:
                 self.message.setText("No text models returned. You can still enter a model ID.")
+            elif self.ai.recommended.isChecked():
+                self.message.setText(self.message.text() + " Turn off Recommended only to browse other models.")
 
         mw.taskman.run_in_background(lambda: list_models(provider, key), done, uses_collection=False)

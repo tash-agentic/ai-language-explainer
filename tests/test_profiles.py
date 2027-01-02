@@ -58,7 +58,7 @@ class ProfileHelperTests(unittest.TestCase):
             "openai_model": "gpt-4.1-mini",
             "openai_key": SYNTHETIC_OPENAI,
             "hide_expensive_models": False,
-            "update_channel": "beta",
+            "update_channel": "nightly",
             "generate_text": True,
             "unknown": "keep-out",
         }
@@ -107,7 +107,7 @@ class ProfileHelperTests(unittest.TestCase):
             "elevenlabs_key": SYNTHETIC_ELEVENLABS,
             "openai_model": "gpt-4o",
             "hide_expensive_models": False,
-            "update_channel": "beta",
+            "update_channel": "nightly",
         }
         ensure_profiles(config)
 
@@ -121,7 +121,7 @@ class ProfileHelperTests(unittest.TestCase):
         self.assertEqual(config["openai_key"], SYNTHETIC_OPENAI)
         self.assertEqual(config["elevenlabs_key"], SYNTHETIC_ELEVENLABS)
         self.assertFalse(config["hide_expensive_models"])
-        self.assertEqual(config["update_channel"], "beta")
+        self.assertEqual(config["update_channel"], "nightly")
         for key in SHARED_KEYS:
             self.assertNotIn(key, profile)
 
@@ -248,7 +248,7 @@ class ConfigProfileLoadTests(unittest.TestCase):
             "elevenlabs_api_key": SYNTHETIC_ELEVENLABS,
             "explaination_field": "Meaning",
             "openai_model": "gpt-4o-mini",
-            "update_channel": "beta",
+            "update_channel": "nightly",
         }
         self.config.load_config()
 
@@ -266,7 +266,7 @@ class ConfigProfileLoadTests(unittest.TestCase):
         self.assertEqual(loaded["anthropic_model"], "claude-haiku-5-5")
         self.assertEqual(loaded["extra_fields"], [])
         self.assertTrue(loaded["hide_expensive_models"])
-        self.assertEqual(loaded["update_channel"], "beta")
+        self.assertEqual(loaded["update_channel"], "nightly")
         self.assertEqual(loaded["active_profile"], DEFAULT_PROFILE_NAME)
         self.assertIn(DEFAULT_PROFILE_NAME, loaded["profiles"])
         self.assertEqual(loaded["profiles"][DEFAULT_PROFILE_NAME]["note_type"], "Japanese")
@@ -364,11 +364,11 @@ class ConfigProfileLoadTests(unittest.TestCase):
         self.config.load_config()
         self.assertEqual(self.config.CONFIG["update_channel"], "stable")
         self.assertEqual(self.config.CONFIG["note_type"], "Test")
-        self.config.CONFIG["update_channel"] = "beta"
+        self.config.CONFIG["update_channel"] = "nightly"
         self.config.save_config()
         self.config.CONFIG["update_channel"] = "stable"
         self.config.load_config()
-        self.assertEqual(self.config.CONFIG["update_channel"], "beta")
+        self.assertEqual(self.config.CONFIG["update_channel"], "nightly")
         self.assertEqual(self.config.CONFIG["note_type"], "Test")
 
 
