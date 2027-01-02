@@ -179,7 +179,14 @@ def _openai_reasoning_spec(model: str) -> ReasoningSpec:
         return ReasoningSpec("openai", "openai_effort", ("low", "medium", "high", "xhigh", "max"), "medium")
 
     # GPT-5.6 / GPT-5.5 / GPT-5.4 families.
-    if canonical in {"gpt-5.6", "gpt-5.6-sol", "gpt-5.6-mini", "gpt-5.6-nano"}:
+    if canonical in {
+        "gpt-5.6",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "gpt-5.6-mini",
+        "gpt-5.6-nano",
+    }:
         return ReasoningSpec("openai", "openai_effort", ("none", "low", "medium", "high", "xhigh", "max"), "medium")
     if canonical == "gpt-5.5-pro":
         return ReasoningSpec("openai", "openai_effort", ("medium", "high", "xhigh"), "high")
@@ -301,6 +308,15 @@ def _gemini_reasoning_spec(model: str) -> ReasoningSpec:
 
 
 def _anthropic_reasoning_spec(model: str) -> ReasoningSpec:
+    # Preview aliases whose capabilities differ from stripped names must match first.
+    if model == "claude-mythos-preview" or model.startswith("claude-mythos-preview-"):
+        return ReasoningSpec(
+            "anthropic",
+            "anthropic_adaptive",
+            ("low", "medium", "high", "max"),
+            "high",
+        )
+
     canonical = _strip_snapshots(model)
 
     # Known non-reasoning Claude models.
@@ -315,7 +331,7 @@ def _anthropic_reasoning_spec(model: str) -> ReasoningSpec:
             ("off", "low", "medium", "high", "xhigh", "max"),
             "medium",
         )
-    if canonical in {"claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-5"}:
+    if canonical in {"claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-5"}:
         return ReasoningSpec(
             "anthropic",
             "anthropic_adaptive",
@@ -327,6 +343,7 @@ def _anthropic_reasoning_spec(model: str) -> ReasoningSpec:
         "claude-opus-5-0",
         "claude-sonnet-5",
         "claude-sonnet-5-0",
+        "claude-sonnet-5-5",
         "claude-fable-5",
         "claude-fable-5-0",
         "claude-fable-5-1",

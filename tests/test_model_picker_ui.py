@@ -449,6 +449,14 @@ class ModelPickerReasoningTests(unittest.TestCase):
         self.assertIn("off", self._reasoning_items())
         self.assertNotIn("xhigh", self._reasoning_items())
 
+        self.picker.model.setEditText("claude-sonnet-5-5")
+        self.assertEqual(self.picker.reasoning.itemText(0), "Model default (high)")
+
+        self.picker.model.setEditText("claude-mythos-preview")
+        self.assertEqual(self.picker.reasoning.itemText(0), "Model default (high)")
+        self.assertNotIn("xhigh", self._reasoning_items())
+        self.assertNotIn("off", self._reasoning_items())
+
         self.picker.provider.setCurrentIndex(self.picker.provider.findData("gemini"))
         self.picker.model.setEditText("gemini-3-flash-preview")
         self.assertEqual(self.picker.reasoning.itemText(0), "Model default (high)")
