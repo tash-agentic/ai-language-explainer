@@ -372,9 +372,22 @@ class ConfigDialog(QDialog):
         )
         if not path:
             return
-        target = Path(path)
+        raw_target = Path(path)
+        target = raw_target
         if not target.suffix:
             target = target.with_name(target.name + PROFILE_FILE_EXTENSION)
+        if target != raw_target and target.exists():
+            if (
+                QMessageBox.question(
+                    self,
+                    "Overwrite file",
+                    f"“{target.name}” already exists. Replace it?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
+                return
         try:
             save_profile_file(target, self.active, self.profiles[self.active])
         except (OSError, ValueError) as error:

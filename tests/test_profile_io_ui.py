@@ -15,6 +15,8 @@ from unittest.mock import Mock, patch
 
 from alx.profiles import (
     CREDENTIAL_KEYS,
+    MAX_PROFILE_FILE_BYTES,
+    PROFILE_EXPORT_FORMAT,
     PROFILE_FILE_EXTENSION,
     PROFILE_KEYS,
     SHARED_KEYS,
@@ -281,6 +283,120 @@ class ConfigDialogProfileIOTests(unittest.TestCase):
             self.assertEqual(dialog.profiles["Default"]["note_type"], "Original")
             _FakeMessageBox.warning.assert_called_once()
             dialog.show_profile.assert_not_called()
+
+    def test_export_confirms_overwrite_when_extension_is_appended(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw_dest = Path(tmp) / "existing"
+            expanded = Path(tmp) / f"existing{PROFILE_FILE_EXTENSION}"
+            expanded.write_text("keep original", encoding="utf-8")
+            self.file_dialog.getSaveFileName.return_value = (str(raw_dest), "")
+
+            # Declining overwrite leaves the original file intact.
+            _FakeMessageBox.question.return_value = _FakeMessageBox.StandardButton.No
+            dialog = self._make_dialog({"Default": profile_values({"note_type": "New"})})
+            dialog.export_profile()
+            _FakeMessageBox.question.assert_called_once()
+            self.assertEqual(expanded.read_text(encoding="utf-8"), "keep original")
+            _FakeMessageBox.information.assert_not_called()
+
+            # Confirming overwrite replaces the file.
+            _FakeMessageBox.question.reset_mock()
+            _FakeMessageBox.question.return_value = _FakeMessageBox.StandardButton.Yes
+            dialog.export_profile()
+            _FakeMessageBox.question.assert_called_once()
+            parsed = json.loads(expanded.read_text(encoding="utf-8"))
+            self.assertEqual(parsed["profile"]["note_type"], "New")
+            _FakeMessageBox.information.assert_called_once()
+
+    def test_export_and_import_abort_when_capture_fails(self):
+        dialog = self._make_dialog(capture_ok=False)
+        dialog.export_profile()
+        dialog.import_profile()
+        self.file_dialog.getSaveFileName.assert_not_called()
+        self.file_dialog.getOpenFileName.assert_not_called()
+
+    def test_export_oversized_profile_warns_and_preserves_existing_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / f"huge{PROFILE_FILE_EXTENSION}"
+            dest.write_text("keep original", encoding="utf-8")
+            self.file_dialog.getSaveFileName.return_value = (str(dest), "")
+            dialog = self._make_dialog(
+                {"Default": profile_values({"gpt_prompt": "x" * MAX_PROFILE_FILE_BYTES})}
+            )
+            dialog.export_profile()
+            _FakeMessageBox.critical.assert_called_once()
+            self.assertEqual(dest.read_text(encoding="utf-8"), "keep original")
+
+    def test_import_extreme_speed_and_deep_nesting_warn_without_crashing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            huge_speed = Path(tmp) / "huge_speed.json"
+            huge_speed.write_text(
+                json.dumps({
+                    "format": PROFILE_EXPORT_FORMAT,
+                    "schema_version": 1,
+                    "name": "BadSpeed",
+                    "profile": {"openai_tts_speed": 10 ** 401},
+                }),
+                encoding="utf-8",
+            )
+            self.file_dialog.getOpenFileName.return_value = (str(huge_speed), "")
+            dialog = self._make_dialog({"Default": profile_values({"note_type": "Original"})})
+            dialog.import_profile()
+            self.assertEqual(list(dialog.profiles), ["Default"])
+            _FakeMessageBox.warning.assert_called_once()
+
+            _FakeMessageBox.warning.reset_mock()
+            deep = Path(tmp) / "deep.json"
+            deep.write_text("[" * 5000 + "1" + "]" * 5000, encoding="utf-8")
+            self.file_dialog.getOpenFileName.return_value = (str(deep), "")
+            dialog.import_profile()
+            self.assertEqual(list(dialog.profiles), ["Default"])
+            _FakeMessageBox.warning.assert_called_once()
+
+    def test_save_after_import_commits_profile_and_preserves_all_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / f"korean{PROFILE_FILE_EXTENSION}"
+            save_profile_file(source, "Korean", {
+                "note_type": "Unavailable Deck",
+                "word_field": "Vocab",
+                "text_provider": "gemini",
+                "gemini_model": "custom-model-2027",
+            })
+            self.file_dialog.getOpenFileName.return_value = (str(source), "")
+
+            self.dialog_mod.CONFIG.update({
+                "openai_key": SYNTHETIC_OPENAI,
+                "gemini_key": SYNTHETIC_GEMINI,
+                "anthropic_key": "test-anthropic-key",
+                "elevenlabs_key": "test-elevenlabs-key",
+                "update_channel": "nightly",
+                "hide_expensive_models": True,
+                "recommended_only": True,
+                "profiles": {"Default": profile_values({"note_type": "Japanese"})},
+                "active_profile": "Default",
+            })
+            dialog = self._make_dialog({"Default": profile_values({"note_type": "Japanese"})})
+            dialog.ai = SimpleNamespace(
+                changes=Mock(return_value={}),
+                hide_expensive=SimpleNamespace(isChecked=Mock(return_value=True)),
+                recommended=SimpleNamespace(isChecked=Mock(return_value=True)),
+            )
+            dialog.update_channel_combo = SimpleNamespace(currentData=Mock(return_value="nightly"))
+            dialog.accept = Mock()
+            save_mock = Mock()
+            with patch.object(self.dialog_mod, "save_config", save_mock):
+                dialog.import_profile()
+                dialog.save_and_close()
+
+            save_mock.assert_called_once()
+            dialog.accept.assert_called_once()
+            self.assertEqual(self.dialog_mod.CONFIG["active_profile"], "Korean")
+            self.assertEqual(self.dialog_mod.CONFIG["note_type"], "Unavailable Deck")
+            self.assertEqual(self.dialog_mod.CONFIG["gemini_model"], "custom-model-2027")
+            self.assertEqual(self.dialog_mod.CONFIG["openai_key"], SYNTHETIC_OPENAI)
+            self.assertEqual(self.dialog_mod.CONFIG["gemini_key"], SYNTHETIC_GEMINI)
+            self.assertEqual(self.dialog_mod.CONFIG["anthropic_key"], "test-anthropic-key")
+            self.assertEqual(self.dialog_mod.CONFIG["elevenlabs_key"], "test-elevenlabs-key")
 
 
 if __name__ == "__main__":

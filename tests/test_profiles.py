@@ -769,6 +769,85 @@ class ProfileImportExportTests(unittest.TestCase):
         _, values = parse_profile_text(json.dumps(document, ensure_ascii=False))
         self.assertEqual(values["extra_fields"], [{"alias": "context", "field": "Notes"}])
 
+    def test_export_sanitizes_nested_objects_in_speech_style_ids(self):
+        malformed = {
+            **FULL_PROFILE_VALUES,
+            "voicevox_style_id": {"openai_key": SYNTHETIC_OPENAI, "update_channel": "nightly"},
+            "aivisspeech_style_id": ["nested", {"anthropic_key": SYNTHETIC_ANTHROPIC}],
+        }
+        payload = export_profile_payload("Malformed", malformed)
+        serialized = serialize_profile("Malformed", malformed)
+        self.assertIsNone(payload["profile"]["voicevox_style_id"])
+        self.assertIsNone(payload["profile"]["aivisspeech_style_id"])
+        self.assertNotIn(SYNTHETIC_OPENAI, serialized)
+        self.assertNotIn(SYNTHETIC_ANTHROPIC, serialized)
+        self.assertNotIn("update_channel", serialized)
+        _, reimported = parse_profile_text(serialized)
+        self.assertIsNone(reimported["voicevox_style_id"])
+        self.assertIsNone(reimported["aivisspeech_style_id"])
+
+    def test_export_rejects_oversized_profile_and_preserves_existing_file(self):
+        huge = dict(FULL_PROFILE_VALUES)
+        huge["gpt_prompt"] = "x" * MAX_PROFILE_FILE_BYTES
+        with self.assertRaises(ValueError) as exc:
+            serialize_profile("Huge", huge)
+        self.assertEqual(str(exc.exception), "Profile is too large to export.")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / f"existing{PROFILE_FILE_EXTENSION}"
+            dest.write_text("original content", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                save_profile_file(dest, "Huge", huge)
+            self.assertEqual(dest.read_text(encoding="utf-8"), "original content")
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], [dest.name])
+
+    def test_import_handles_huge_speed_integer_and_deep_nesting_safely(self):
+        huge_speed_doc = _valid_export_document()
+        huge_speed_doc["profile"]["openai_tts_speed"] = 10 ** 401
+        with self.assertRaises(ValueError) as speed_err:
+            parse_profile_text(json.dumps(huge_speed_doc))
+        self.assertEqual(str(speed_err.exception), "Profile OpenAI speech speed is invalid.")
+
+        # 800-level nested unknown key is discarded without RecursionError.
+        nested_unknown = '{"format": "%s", "schema_version": 1, "name": "Nested", "profile": {"note_type": "JP", "unknown": %s}}' % (
+            PROFILE_EXPORT_FORMAT,
+            "[" * 800 + "1" + "]" * 800,
+        )
+        name, values = parse_profile_text(nested_unknown)
+        self.assertEqual(name, "Nested")
+        self.assertEqual(values["note_type"], "JP")
+
+        # Extremely deep JSON exceeding Python's parser recursion limit raises ValueError, not RecursionError.
+        too_deep = "[" * 5000 + "1" + "]" * 5000
+        with self.assertRaises(ValueError):
+            parse_profile_text(too_deep)
+
+    def test_import_rejects_null_for_non_nullable_fields_but_allows_nullable_style_ids(self):
+        nullable_doc = _valid_export_document()
+        nullable_doc["profile"]["voicevox_style_id"] = None
+        nullable_doc["profile"]["aivisspeech_style_id"] = None
+        _, values = parse_profile_text(json.dumps(nullable_doc))
+        self.assertIsNone(values["voicevox_style_id"])
+        self.assertIsNone(values["aivisspeech_style_id"])
+
+        for field in (
+            "note_type",
+            "gpt_prompt",
+            "extra_fields",
+            "text_provider",
+            "tts_engine",
+            "openai_tts_voice",
+            "openai_tts_speed",
+            "disable_audio",
+            "disable_text_generation",
+            "hide_button",
+        ):
+            doc = _valid_export_document()
+            doc["profile"][field] = None
+            with self.subTest(null_field=field):
+                with self.assertRaises(ValueError):
+                    parse_profile_text(json.dumps(doc))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,7 +9,9 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import re
+import tempfile
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -174,6 +176,26 @@ def _copy_extra_fields(value: Any) -> list[dict[str, Any]]:
     return copied
 
 
+def _normalized_style_id(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _safe_float_speed(value: Any, default: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    if isinstance(value, float) and not math.isfinite(value):
+        return default
+    try:
+        speed = float(value)
+    except OverflowError:
+        return default
+    if not math.isfinite(speed):
+        return default
+    return speed
+
+
 def _profile_value(key: str, source: Mapping[str, Any]) -> Any:
     default = PROFILE_DEFAULTS[key]
     if key not in source or (source[key] is None and default is not None):
@@ -189,14 +211,9 @@ def _profile_value(key: str, source: Mapping[str, Any]) -> Any:
             return value
         return copy.deepcopy(default)
     if key in {"aivisspeech_style_id", "voicevox_style_id"}:
-        return copy.deepcopy(value)
+        return _normalized_style_id(value)
     if key == "openai_tts_speed":
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return default
-        speed = float(value)
-        if not math.isfinite(speed):
-            return default
-        return speed
+        return _safe_float_speed(value, default)
     return copy.deepcopy(value)
 
 
@@ -376,26 +393,63 @@ def suggested_profile_filename(name: str) -> str:
     return f"{stem}{PROFILE_FILE_EXTENSION}"
 
 
+_PROFILE_KEY_ALIASES = {
+    old_key: new_key
+    for old_key, new_key in KEY_ALIASES.items()
+    if new_key in PROFILE_KEYS
+}
+_PROFILE_SOURCE_KEYS = PROFILE_KEYS | frozenset(_PROFILE_KEY_ALIASES)
+
+
+def _extract_profile_source_keys(source: Mapping[str, Any]) -> dict[str, Any]:
+    """Select only profile keys and their aliases without traversing unknown keys."""
+
+    extracted = {key: source[key] for key in _PROFILE_SOURCE_KEYS if key in source}
+    for old_key, new_key in _PROFILE_KEY_ALIASES.items():
+        if old_key not in extracted:
+            continue
+        if new_key not in extracted:
+            extracted[new_key] = extracted.pop(old_key)
+        else:
+            extracted.pop(old_key, None)
+    return {key: extracted[key] for key in PROFILE_KEYS if key in extracted}
+
+
 def _normalized_export_speed(value: Any) -> float:
     default = float(PROFILE_DEFAULTS["openai_tts_speed"])
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return default
-    speed = float(value)
-    if not math.isfinite(speed):
+    if isinstance(value, float) and not math.isfinite(value):
         return default
-    return min(MAX_OPENAI_TTS_SPEED, max(MIN_OPENAI_TTS_SPEED, speed))
+    if value > MAX_OPENAI_TTS_SPEED:
+        return MAX_OPENAI_TTS_SPEED
+    if value < MIN_OPENAI_TTS_SPEED:
+        return MIN_OPENAI_TTS_SPEED
+    return float(value)
 
 
 def export_profile_payload(name: str, values: Mapping[str, Any]) -> dict[str, Any]:
     """Return a credential-free export payload for one profile."""
 
     clean_name = validate_profile_name(name)
-    raw = copy.deepcopy(dict(values)) if isinstance(values, Mapping) else {}
-    apply_key_aliases(raw, recurse_profiles=False)
+    raw = _extract_profile_source_keys(values) if isinstance(values, Mapping) else {}
     clean_values = profile_values(raw)
     clean_values["openai_tts_speed"] = _normalized_export_speed(
-        clean_values.get("openai_tts_speed")
+        raw.get("openai_tts_speed", clean_values.get("openai_tts_speed"))
     )
+    if clean_values["text_provider"] not in VALID_TEXT_PROVIDERS:
+        clean_values["text_provider"] = PROFILE_DEFAULTS["text_provider"]
+    if clean_values["tts_engine"] not in VALID_TTS_ENGINES:
+        clean_values["tts_engine"] = PROFILE_DEFAULTS["tts_engine"]
+    if clean_values["openai_tts_voice"] not in VALID_OPENAI_TTS_VOICES:
+        clean_values["openai_tts_voice"] = PROFILE_DEFAULTS["openai_tts_voice"]
+    for key in _STYLE_ID_PROFILE_KEYS:
+        clean_values[key] = _normalized_style_id(clean_values.get(key))
+    if clean_values["extra_fields"]:
+        clean_values["extra_fields"] = _strip_extra_field_whitespace(
+            clean_values["extra_fields"]
+        )
+        validate_extra_fields(clean_values["extra_fields"])
     clean_values = {key: clean_values[key] for key in PROFILE_DEFAULTS}
     return {
         "format": PROFILE_EXPORT_FORMAT,
@@ -408,7 +462,7 @@ def export_profile_payload(name: str, values: Mapping[str, Any]) -> dict[str, An
 def serialize_profile(name: str, values: Mapping[str, Any]) -> str:
     """Serialize one profile as pretty-printed JSON text."""
 
-    return (
+    serialized = (
         json.dumps(
             export_profile_payload(name, values),
             indent=2,
@@ -417,6 +471,9 @@ def serialize_profile(name: str, values: Mapping[str, Any]) -> str:
         )
         + "\n"
     )
+    if len(serialized.encode("utf-8")) > MAX_PROFILE_FILE_BYTES:
+        raise ValueError("Profile is too large to export.")
+    return serialized
 
 
 def _resolve_imported_profile_name(
@@ -451,36 +508,39 @@ def _strip_extra_field_whitespace(value: Any) -> Any:
 
 
 def _validate_imported_profile_fields(profile: Mapping[str, Any]) -> None:
-    if "extra_fields" in profile and profile["extra_fields"] is not None:
+    if "extra_fields" in profile:
+        if profile["extra_fields"] is None:
+            raise ValueError("Extra input fields must be a list of placeholder names and note fields.")
         validate_extra_fields(profile["extra_fields"])
 
-    if "text_provider" in profile and profile["text_provider"] is not None:
+    if "text_provider" in profile:
         provider = profile["text_provider"]
-        if provider != "" and not (
-            isinstance(provider, str) and provider in VALID_TEXT_PROVIDERS
+        if not isinstance(provider, str) or (
+            provider != "" and provider not in VALID_TEXT_PROVIDERS
         ):
             raise ValueError("Profile text provider is invalid.")
 
-    if "tts_engine" in profile and profile["tts_engine"] is not None:
+    if "tts_engine" in profile:
         engine = profile["tts_engine"]
-        if engine != "" and not (isinstance(engine, str) and engine in VALID_TTS_ENGINES):
+        if not isinstance(engine, str) or (
+            engine != "" and engine not in VALID_TTS_ENGINES
+        ):
             raise ValueError("Profile speech engine is invalid.")
 
-    if "openai_tts_voice" in profile and profile["openai_tts_voice"] is not None:
+    if "openai_tts_voice" in profile:
         voice = profile["openai_tts_voice"]
-        if voice != "" and not (
-            isinstance(voice, str) and voice in VALID_OPENAI_TTS_VOICES
+        if not isinstance(voice, str) or (
+            voice != "" and voice not in VALID_OPENAI_TTS_VOICES
         ):
             raise ValueError("Profile OpenAI speech voice is invalid.")
 
-    if "openai_tts_speed" in profile and profile["openai_tts_speed"] is not None:
+    if "openai_tts_speed" in profile:
         speed = profile["openai_tts_speed"]
-        if (
-            isinstance(speed, bool)
-            or not isinstance(speed, (int, float))
-            or not math.isfinite(speed)
-            or not (MIN_OPENAI_TTS_SPEED <= float(speed) <= MAX_OPENAI_TTS_SPEED)
-        ):
+        if isinstance(speed, bool) or not isinstance(speed, (int, float)):
+            raise ValueError("Profile OpenAI speech speed is invalid.")
+        if isinstance(speed, float) and not math.isfinite(speed):
+            raise ValueError("Profile OpenAI speech speed is invalid.")
+        if not (MIN_OPENAI_TTS_SPEED <= speed <= MAX_OPENAI_TTS_SPEED):
             raise ValueError("Profile OpenAI speech speed is invalid.")
 
     for key in _STYLE_ID_PROFILE_KEYS:
@@ -491,13 +551,13 @@ def _validate_imported_profile_fields(profile: Mapping[str, Any]) -> None:
             raise ValueError("Profile speech style ID is invalid.")
 
     for key in _BOOLEAN_PROFILE_KEYS:
-        if key not in profile or profile[key] is None:
+        if key not in profile:
             continue
         if not isinstance(profile[key], bool):
             raise ValueError("Profile on/off setting is invalid.")
 
     for key in _STRING_PROFILE_KEYS:
-        if key not in profile or profile[key] is None:
+        if key not in profile:
             continue
         if not isinstance(profile[key], str):
             raise ValueError("Profile text setting is invalid.")
@@ -519,6 +579,8 @@ def parse_profile_text(
         data = json.loads(text)
     except json.JSONDecodeError:
         raise ValueError("Profile file is not valid JSON.") from None
+    except RecursionError:
+        raise ValueError("Profile file structure is too deeply nested.") from None
 
     if not isinstance(data, dict):
         raise ValueError("Profile file must contain a JSON object.")
@@ -538,24 +600,44 @@ def parse_profile_text(
         raise ValueError("Profile file is missing profile settings.")
 
     name = _resolve_imported_profile_name(data, fallback_name)
-    profile_copy = copy.deepcopy(raw_profile)
-    apply_key_aliases(profile_copy, recurse_profiles=False)
-    profile_copy = {
-        key: profile_copy[key] for key in PROFILE_KEYS if key in profile_copy
-    }
-    _validate_imported_profile_fields(profile_copy)
-    if "extra_fields" in profile_copy and profile_copy["extra_fields"] is not None:
-        profile_copy["extra_fields"] = _strip_extra_field_whitespace(
-            profile_copy["extra_fields"]
-        )
-    return name, profile_values(profile_copy)
+    profile_copy = _extract_profile_source_keys(raw_profile)
+    try:
+        _validate_imported_profile_fields(profile_copy)
+        if "extra_fields" in profile_copy:
+            profile_copy["extra_fields"] = _strip_extra_field_whitespace(
+                profile_copy["extra_fields"]
+            )
+        return name, profile_values(profile_copy)
+    except RecursionError:
+        raise ValueError("Profile file structure is too deeply nested.") from None
 
 
 def save_profile_file(path: str | Path, name: str, values: Mapping[str, Any]) -> Path:
-    """Write one profile export to disk and return the destination path."""
+    """Atomically write one profile export to disk and return the destination path."""
 
     target = Path(path)
-    target.write_text(serialize_profile(name, values), encoding="utf-8", newline="\n")
+    serialized = serialize_profile(name, values)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=target.parent,
+            prefix=".alx-profile-",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(serialized)
+        os.replace(tmp_path, target)
+    except Exception:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
     return target
 
 
